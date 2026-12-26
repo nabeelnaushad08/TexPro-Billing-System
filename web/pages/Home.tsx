@@ -27,7 +27,7 @@ export function Home() {
             {x.top.length > 0 && <section className="panel"><h2>Who owes the most</h2><div className="stack">{x.top.map((t: any) => <A key={t.id} to={'/customers/' + t.id} className="row"><span style={{ flex: 1 }}>{boot.customers.find((c) => c.id === t.id)?.name}</span><b>{formatMoney(t.balance)}</b></A>)}</div></section>}
           </div>
         </div>
-        {x.days.length > 0 && <section className="panel"><h2>Billed in the last 14 days</h2><div className="days">{days.map((k) => <div key={k} title={`${niceDate(k)}: Rs ${formatMoney(val(k))}`}><i style={{ height: `${(val(k) / max) * 86}%` }} /><small>{k.slice(8)}</small></div>)}</div></section>}
+        {x.days.length > 0 && <section className="panel"><h2>Billed in the last 14 days</h2><div className="days">{days.map((k) => <div key={k} title={`${niceDate(k)}: Rs ${formatMoney(val(k))}`}><i style={{ height: Math.round((val(k) / max) * 90) }} /><small>{k.slice(8)}</small></div>)}</div></section>}
         {noPrice.length > 0 && <p className="note">No standard prices yet for {noPrice.map((p) => p.name).join(', ')}. <A to="/products">Add prices</A>, or type them while billing and choose to keep them.</p>}
       </>;
     }}</Loading>

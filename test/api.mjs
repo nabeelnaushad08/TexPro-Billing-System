@@ -1,4 +1,4 @@
-// Checks the server rules end to end. Start a throwaway server first (see README), then: node test/api.mjs http://localhost:8799
+// Checks the server rules end to end: node test/run.mjs api
 import assert from 'node:assert/strict';
 const base = process.argv[2] ?? 'http://localhost:8799';
 const uid = () => crypto.randomUUID(), K = 'a'.repeat(64), K2 = 'b'.repeat(64);

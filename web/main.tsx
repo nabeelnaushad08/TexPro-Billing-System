@@ -16,8 +16,8 @@ import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
 
 const MENU: [string, string, string][] = [
-  ['/', 'Home', 'home'], ['/orders', 'Orders', 'orders'], ['/bills', 'Bills', 'bills'], ['/customers', 'Customers', 'people'], ['/cheques', 'Cheques', 'cheque'], ['/payments', 'Payments', 'expense'],
-  ['/stock', 'Stock', 'stock'], ['/buying', 'Buying orders', 'orders'], ['/suppliers', 'Suppliers', 'factory'], ['/products', 'Products and prices', 'products'], ['/expenses', 'Expenses', 'expense'], ['/reports', 'Reports', 'report'], ['/settings', 'Settings', 'settings'],
+  ['/', 'Home', 'home'], ['/orders', 'Orders', 'orders'], ['/bills', 'Bills', 'bills'], ['/customers', 'Customers', 'people'], ['/cheques', 'Cheques', 'cheque'], ['/payments', 'Payments', 'pay'],
+  ['/stock', 'Stock', 'stock'], ['/buying', 'Buying orders', 'orders'], ['/suppliers', 'Suppliers', 'factory'], ['/products', 'Products, prices', 'products'], ['/expenses', 'Expenses', 'expense'], ['/reports', 'Reports', 'report'], ['/settings', 'Settings', 'settings'],
 ];
 
 function page(path: string, q: URLSearchParams) {

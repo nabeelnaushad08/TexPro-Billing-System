@@ -94,7 +94,7 @@ function Editor({ start, isNew, replace }: { start: Order; isNew?: boolean; repl
   const unchecked = o.sheets.reduce((a, s) => a + s.cells.filter((c) => c.o > 0 && c.s === null).length, 0);
   const total = useMemo(() => unitTotals(o.sheets.flatMap((s) => s.cells.filter((c) => !Number.isNaN(c.o) && !Number.isNaN(c.s as number)).map((c) => ({ unit_label: s.unit_label, unit_pcs: s.unit_pcs, pcs: mode === 'order' ? c.o : found(c) })))), [o.sheets, mode]);
   const stages: [string, string][] = buy ? [['open', 'Fill the sheet'], ['sent', 'Send to supplier'], ['received', 'Receive goods']] : [['open', 'Take order'], ['checked', 'Check items'], ['billed', 'Make bill'], ['delivered', 'Deliver']];
-  const n = o.status === 'cancelled' ? -1 : isNew ? 0 : buy ? ['open', 'sent', 'received'].indexOf(o.status) + (o.status === 'received' ? 1 : 0) : ['open', 'checked', 'billed', 'delivered'].indexOf(o.status) + 1;
+  const n = o.status === 'cancelled' ? -1 : isNew ? 0 : buy ? ['open', 'sent', 'received'].indexOf(o.status) + 1 : ['open', 'checked', 'billed', 'delivered'].indexOf(o.status) + 1;
   const locked = !!sheet?.invoice_id;
 
   return <>

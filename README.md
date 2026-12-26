@@ -1,25 +1,43 @@
-# TexPro Billing System
+# TexPro ERP
 
-Billing system for TexPro Marketing, running on Cloudflare Workers with a D1 database.
+Orders, billing, payments, cheques, stock and buying for TexPro Marketing. Runs on Cloudflare Workers with a D1 database.
+
+This repository may be public. Never commit customer details, prices, passwords or backups. They belong only in the live database.
+
+## How it fits together
+
+| Folder | What is there |
+| --- | --- |
+| `shared/` | The arithmetic and data types, used by both the browser and the server |
+| `src/` | The server: sign-in, saving, rules, reports, morning reminders |
+| `web/` | The screens, printing and PDF |
+| `migrations/` | Database changes, in order |
+| `test/` | Checks for the arithmetic, the server rules and the screens |
+
+Rules worth keeping:
+
+- Money is whole cents and quantity is whole pieces. Rates are for one piece. Nothing is a rounded decimal.
+- The server works out every bill again and refuses it if the total on the screen differs.
+- An order sheet can be on one live bill only (`invoice_sheets` primary key).
+- Orders keep a copy of the sheet layout, so changing a product never changes old orders.
+- Bills and payments are cancelled, never deleted.
+- Balances are worked out from the bills and payments each time, not stored.
 
 ## Run locally
 
 Requires Node.js 22.12 or newer.
 
     npm install
+    npm run db:migrate:local
     npm run dev
 
-Open http://localhost:8787. `/api/health` reports whether the database is connected.
-Local development uses its own database, separate from the live one.
+Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the first owner sign-in. The local database is separate from the live one.
 
-## Commands
+## Check and deploy
 
-| Command | Purpose |
-| --- | --- |
-| `npm run typecheck` | Check the code for type errors |
-| `npm run db:new -- <name>` | Create a database migration |
-| `npm run db:migrate:local` | Apply migrations to the local database |
-| `npm run db:migrate:remote` | Apply migrations to the live database |
-| `npm run deploy` | Deploy to Cloudflare |
+    npm test                          the arithmetic
+    npm run test:api                  the server rules, on a throwaway database
+    npm run test:ui                   the real screens, in the installed Chrome
+    npm run deploy                    checks, builds, updates the live database and goes live
 
-Keep secrets in `.dev.vars` locally (never committed) and use `npx wrangler secret put` for the live site.
+Pushing to GitHub does not deploy. The first owner sign-in needs the `SETUP_CODE` secret (`npx wrangler secret put SETUP_CODE`), which stops working once an owner exists.

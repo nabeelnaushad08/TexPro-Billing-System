@@ -44,7 +44,8 @@ export function Share({ doc, kind, phone, email, message }: { doc: () => Doc; ki
 
 /** Shows exactly what will be printed. */
 export function Preview({ doc, kind }: { doc: Doc; kind: 'bill' | 'sheet' }) {
-  const ref = useRef<HTMLIFrameElement>(null), [h, setH] = useState(400), [paper] = usePaper(kind);
-  const html = useMemo(() => toHtml(doc, paper), [doc, paper]);
-  return <div className="preview"><iframe ref={ref} title="Preview" srcDoc={html} style={{ width: `${paperWidth(paper)}mm`, height: h }} onLoad={() => setH(Math.max(200, (ref.current?.contentDocument?.documentElement.scrollHeight ?? 400) + 4))} /></div>;
+  const ref = useRef<HTMLIFrameElement>(null), outer = useRef<HTMLDivElement>(null), [h, setH] = useState(400), [room, setRoom] = useState(800), [paper] = usePaper(kind);
+  const html = useMemo(() => toHtml(doc, paper), [doc, paper]), w = (paperWidth(paper) * 96) / 25.4, k = Math.min(1, room / w);
+  useEffect(() => { const o = new ResizeObserver(([e]) => setRoom(e.contentRect.width)); o.observe(outer.current!); return () => o.disconnect(); }, []);
+  return <div className="preview"><div ref={outer} style={{ height: h * k, overflow: 'hidden' }}><iframe ref={ref} title="Preview" srcDoc={html} scrolling="no" style={{ width: w, height: h, transform: `scale(${k})`, transformOrigin: '0 0', marginLeft: Math.max(0, (room - w * k) / 2) }} onLoad={() => setH(Math.ceil(ref.current?.contentDocument?.body.getBoundingClientRect().height ?? 400) + 2)} /></div></div>;
 }
