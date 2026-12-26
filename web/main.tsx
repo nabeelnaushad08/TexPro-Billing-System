@@ -1,0 +1,122 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { createRoot } from 'react-dom/client';
+import './styles.css';
+import type { Alert } from '../shared/types';
+import { formatMoney } from '../shared/calc';
+import { get, passwordKey, post } from './api';
+import { A, StoreContext, nav, useRoute, type Boot } from './store';
+import { F, Icon, Text } from './ui';
+import { Home } from './pages/Home';
+import { OrderList, OrderPage } from './pages/Orders';
+import { BillEdit, BillList, BillPage } from './pages/Bills';
+import { CustomerList, CustomerPage, SupplierList, SupplierPage } from './pages/Parties';
+import { Cheques, Expenses, Payments } from './pages/Money';
+import { ProductList, ProductPage, Stock } from './pages/Products';
+import { Reports } from './pages/Reports';
+import { Settings } from './pages/Settings';
+
+const MENU: [string, string, string][] = [
+  ['/', 'Home', 'home'], ['/orders', 'Orders', 'orders'], ['/bills', 'Bills', 'bills'], ['/customers', 'Customers', 'people'], ['/cheques', 'Cheques', 'cheque'], ['/payments', 'Payments', 'expense'],
+  ['/stock', 'Stock', 'stock'], ['/buying', 'Buying orders', 'orders'], ['/suppliers', 'Suppliers', 'factory'], ['/products', 'Products and prices', 'products'], ['/expenses', 'Expenses', 'expense'], ['/reports', 'Reports', 'report'], ['/settings', 'Settings', 'settings'],
+];
+
+function page(path: string, q: URLSearchParams) {
+  const [, a, b, c] = path.split('/');
+  switch (a) {
+    case '': return <Home />;
+    case 'orders': return b ? <OrderPage key={path} id={b} kind="customer" customer={q.get('customer')} /> : <OrderList kind="customer" />;
+    case 'buying': return b ? <OrderPage key={path} id={b} kind="supplier" customer={q.get('supplier')} /> : <OrderList kind="supplier" />;
+    case 'bills': return b === 'new' ? <BillEdit key={path + q} order={q.get('order')} sheets={q.get('sheets')} customer={q.get('customer')} /> : b ? (c === 'edit' ? <BillEdit key={path} id={b} /> : <BillPage key={path} id={b} />) : <BillList />;
+    case 'customers': return b ? <CustomerPage key={b} id={b} /> : <CustomerList />;
+    case 'suppliers': return b ? <SupplierPage key={b} id={b} /> : <SupplierList />;
+    case 'cheques': return <Cheques />;
+    case 'payments': return <Payments />;
+    case 'expenses': return <Expenses />;
+    case 'products': return b ? <ProductPage key={path + q} id={b} copy={q.get('copy')} /> : <ProductList />;
+    case 'stock': return <Stock key={q.get('p')} start={q.get('p')} />;
+    case 'reports': return <Reports />;
+    case 'settings': return <Settings />;
+  }
+  return <div className="empty"><h1>This page does not exist</h1><A className="btn" to="/">Go to Home</A></div>;
+}
+
+function Search() {
+  const [t, setT] = useState(''), [r, setR] = useState<{ kind: string; id: string; title: string; detail: string }[] | null>(null);
+  useEffect(() => {
+    if (t.trim().length < 2) return setR(null);
+    let live = true;
+    const h = setTimeout(() => get('search?q=' + encodeURIComponent(t.trim())).then((x) => live && setR(x), () => {}), 220);
+    return () => { live = false; clearTimeout(h); };
+  }, [t]);
+  const to = (x: { kind: string; id: string }) => (x.kind === 'cheque' ? '/cheques' : `/${x.kind}s/${x.id}`);
+  return <div className="search" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setR(null); }}>
+    <input className="in" type="search" placeholder="Find a customer, bill, order or cheque" aria-label="Find a customer, bill, order or cheque" value={t} onChange={(e) => setT(e.target.value)} />
+    {r && <div className="drop">{r.length ? r.map((x) => <A key={x.kind + x.id} to={to(x)} onClick={() => { setT(''); setR(null); }}><b>{x.title}</b> <span className="muted small">&nbsp;{x.detail}</span></A>) : <p className="empty muted">Nothing found</p>}</div>}
+  </div>;
+}
+
+function Bell({ alerts }: { alerts: Alert[] }) {
+  const [open, setOpen] = useState(false), now = alerts.filter((a) => a.level === 'now').length;
+  return <div className="bell" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+    <button className="btn" aria-label={`Reminders, ${alerts.length}`} onClick={() => setOpen(!open)}><Icon n="bell" /></button>{alerts.length > 0 && <span className="count" style={now ? {} : { background: '#5d636e' }}>{alerts.length}</span>}
+    {open && <div className="drop">{alerts.length ? alerts.map((a, i) => <A key={i} to={a.link} onClick={() => setOpen(false)}><b className={a.level === 'now' ? 'bad' : ''}>{a.text}</b>{a.amount !== undefined && <span className="nowrap"> &nbsp;Rs {formatMoney(a.amount)}</span>}<br /><span className="muted small">{a.detail}</span></A>) : <p className="empty muted">No reminders now</p>}</div>}
+  </div>;
+}
+
+function Login({ setup, done }: { setup: boolean; done: () => void }) {
+  const [f, set] = useState({ code: '', name: '', username: '', password: '', again: '' }), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const up = (k: keyof typeof f) => (v: string) => set({ ...f, [k]: v });
+  const go = async (e: FormEvent) => {
+    e.preventDefault(); setErr('');
+    if (setup && f.password.length < 10) return setErr('Use at least 10 characters for the password');
+    if (setup && f.password !== f.again) return setErr('The two passwords are not the same');
+    setBusy(true);
+    try { const key = await passwordKey(f.username, f.password); await post(setup ? 'setup' : 'login', { ...f, password: undefined, again: undefined, key }); done(); } catch (x) { setErr((x as Error).message); }
+    setBusy(false);
+  };
+  return <main className="login"><form onSubmit={go}>
+    <img src="/logo.png" alt="TexPro Marketing" />
+    <h1>{setup ? 'Set up your system' : 'Sign in'}</h1>
+    {setup && <><p className="muted">Make the owner sign-in. This can be done only once.</p><F label="Set-up code"><Text v={f.code} set={up('code')} required autoComplete="off" /></F><F label="Your name"><Text v={f.name} set={up('name')} required autoComplete="name" /></F></>}
+    <F label="Username"><Text v={f.username} set={up('username')} required autoComplete="username" autoCapitalize="none" /></F>
+    <F label="Password" hint={setup ? 'At least 10 characters' : undefined}><Text v={f.password} set={up('password')} type="password" required autoComplete={setup ? 'new-password' : 'current-password'} /></F>
+    {setup && <F label="Password again"><Text v={f.again} set={up('again')} type="password" required autoComplete="new-password" /></F>}
+    {err && <p className="note red" role="alert">{err}</p>}
+    <button className="btn main-btn big" disabled={busy}>{setup ? 'Create owner sign-in' : 'Sign in'}</button>
+  </form></main>;
+}
+
+function App() {
+  const [state, setState] = useState<'load' | 'setup' | 'login' | 'in' | 'down'>('load'), [boot, setBoot] = useState<Boot | null>(null), [alerts, setAlerts] = useState<Alert[]>([]);
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null), timer = useRef(0), [menu, setMenu] = useState(false), { path, q, key } = useRoute();
+  const toast = useCallback((text: string, bad?: boolean) => { setMsg({ text, bad }); clearTimeout(timer.current); timer.current = window.setTimeout(() => setMsg(null), bad ? 7000 : 3500); }, []);
+  const reload = useCallback(async () => { setBoot(await get<Boot>('bootstrap')); }, []);
+  const begin = useCallback(async () => {
+    try { const me = await get('me'); if (!me.user) return setState(me.setup ? 'setup' : 'login'); await reload(); setState('in'); } catch { setState((s) => (s === 'in' ? s : 'down')); }
+  }, [reload]);
+  useEffect(() => { begin(); const out = () => setState('login'); window.addEventListener('signed-out', out); if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); return () => window.removeEventListener('signed-out', out); }, [begin]);
+  useEffect(() => { setMenu(false); if (state === 'in') get('alerts').then(setAlerts, () => {}); }, [state, key]);
+  useEffect(() => { const t = setInterval(() => { if (state === 'in' && !document.hidden) get('alerts').then(setAlerts, () => {}); }, 10 * 60e3); return () => clearInterval(t); }, [state]);
+
+  if (state === 'load') return <div className="empty muted">Loading</div>;
+  if (state === 'down') return <div className="empty"><p>The system could not be reached. Check your internet connection.</p><button className="btn" onClick={begin}>Try again</button></div>;
+  if (state !== 'in' || !boot) return <Login setup={state === 'setup'} done={begin} />;
+  const on = (to: string) => (to === '/' ? path === '/' : path === to || path.startsWith(to + '/'));
+  return <StoreContext.Provider value={{ boot, reload, toast, owner: boot.user.role === 'owner' }}>
+    <div className="app">
+      <nav className={'side' + (menu ? ' open' : '')} aria-label="Main">
+        <A to="/" className="logo"><img src="/logo.png" alt="TexPro Marketing" /></A>
+        {MENU.map(([to, l, i]) => <A key={to} to={to} className={'item' + (on(to) ? ' on' : '')} onClick={() => setMenu(false)}><Icon n={i} />{l}</A>)}
+        <div className="who">{boot.user.name}<br /><button onClick={async () => { await post('logout').catch(() => {}); location.href = '/'; }}>Sign out</button></div>
+      </nav>
+      <main className="main"><div className="top"><Search /><Bell alerts={alerts} /></div>{page(path, q)}</main>
+      <nav className="tabbar" aria-label="Quick">
+        {([['/', 'Home', 'home'], ['/orders', 'Orders', 'orders'], ['/bills', 'Bills', 'bills'], ['/customers', 'Customers', 'people']] as const).map(([to, l, i]) => <A key={to} to={to} className={on(to) ? 'on' : ''}><Icon n={i} />{l}</A>)}
+        <button onClick={() => setMenu(!menu)} aria-expanded={menu}><Icon n="menu" />More</button>
+      </nav>
+    </div>
+    {msg && <div className={'toast' + (msg.bad ? ' bad' : '')} role={msg.bad ? 'alert' : 'status'} onClick={() => setMsg(null)}>{msg.text}</div>}
+  </StoreContext.Provider>;
+}
+createRoot(document.getElementById('root')!).render(<App />);
+export { nav };
