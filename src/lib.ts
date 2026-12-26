@@ -1,0 +1,79 @@
+import type { User } from '../shared/types';
+import { isDate } from '../shared/calc';
+
+export type AppEnv = Env & { SETUP_CODE?: string };
+export class HttpError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+export interface Ctx { env: AppEnv; req: Request; url: URL; params: string[]; body: Record<string, unknown>; user: User }
+export type Handler = (c: Ctx) => Promise<unknown>;
+
+export const stmt = (env: AppEnv, sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds);
+export async function all<T = any>(env: AppEnv, sql: string, ...binds: unknown[]): Promise<T[]> {
+  return (await stmt(env, sql, ...binds).all<T>()).results;
+}
+export const one = <T = any>(env: AppEnv, sql: string, ...binds: unknown[]) => stmt(env, sql, ...binds).first<T>();
+
+const bad = (what: string): never => { throw new HttpError(400, what); };
+export function str(v: unknown, name: string, max = 200, required = false): string {
+  if (v === undefined || v === null) v = '';
+  if (typeof v !== 'string') return bad(`${name} is not valid`);
+  const t = v.trim();
+  if (required && !t) bad(`${name} is needed`);
+  if (t.length > max) bad(`${name} is too long`);
+  return t;
+}
+export function int(v: unknown, name: string, min = 0, max = 1e12): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < min || v > max) return bad(`${name} is not valid`);
+  return v;
+}
+export const flag = (v: unknown) => (v ? 1 : 0);
+export function date(v: unknown, name: string): string { return isDate(v) ? v : bad(`${name} is not a valid date`); }
+export const optDate = (v: unknown, name: string) => (v ? date(v, name) : null);
+export function oneOf<T extends string>(v: unknown, list: readonly T[], name: string): T {
+  return list.includes(v as T) ? (v as T) : bad(`${name} is not valid`);
+}
+export function arr(v: unknown, name: string, max = 500): any[] {
+  if (!Array.isArray(v) || v.length > max) return bad(`${name} is not valid`);
+  return v;
+}
+export function id(v: unknown, name = 'Record'): string {
+  return typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : bad(`${name} is not valid`);
+}
+export const optId = (v: unknown, name?: string) => (v ? id(v, name) : null);
+
+export function audit(c: Ctx, action: string, detail: string, ref: string | null = null) {
+  return stmt(c.env, 'INSERT INTO audit (user_name, action, detail, ref_id) VALUES (?,?,?,?)', c.user.name, action, detail, ref);
+}
+export function ownerOnly(c: Ctx) {
+  if (c.user.role !== 'owner') throw new HttpError(403, 'Only the owner can do this');
+}
+
+/** Runs the statements as one unit: either everything is saved or nothing is. */
+export async function save(env: AppEnv, statements: D1PreparedStatement[]) {
+  try {
+    return await env.DB.batch(statements);
+  } catch (e) {
+    const m = String(e);
+    if (m.includes('invoice_sheets.sheet_id')) throw new HttpError(409, 'This order sheet has already been billed');
+    if (/UNIQUE.*(invoices|orders|payments)\.number/.test(m)) throw new HttpError(409, 'That number is already used. Change the next number in Settings.');
+    if (m.includes('settings.value')) throw new HttpError(409, 'Someone else changed this at the same moment. Open it again to see the latest.');
+    if (m.includes('UNIQUE')) throw new HttpError(409, 'This is already saved');
+    if (m.includes('FOREIGN KEY')) throw new HttpError(400, 'Something this refers to no longer exists. Refresh and try again.');
+    throw e;
+  }
+}
+/** Goes right after an UPDATE: if that changed nothing (someone else saved first), the whole save is undone. */
+export const mustHaveChanged = (env: AppEnv) => stmt(env, `INSERT INTO settings (key, value) SELECT '_conflict', NULL WHERE changes() = 0`);
+export const nextNumber = `(SELECT prefix || printf('%04d', next) FROM counters WHERE key = ?)`;
+export const bump = (env: AppEnv, key: string) => stmt(env, 'UPDATE counters SET next = next + 1 WHERE key = ?', key);
+
+export const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b as ArrayBuffer)].map((x) => x.toString(16).padStart(2, '0')).join('');
+export const random = (n = 32) => hex(crypto.getRandomValues(new Uint8Array(n)));
+export const sha256 = async (s: string) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+export function sameText(a: string, b: string) {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}

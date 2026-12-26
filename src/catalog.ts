@@ -1,0 +1,206 @@
+// Settings, products (order sheets), prices, customers and suppliers.
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, flag, id, int, one, oneOf, optId, ownerOnly, save, stmt, str } from './lib';
+import type { Layout, Product } from '../shared/types';
+import { customerLedgers, supplierLedgers } from './ledger';
+import { today } from '../shared/calc';
+
+export async function products(env: AppEnv): Promise<Product[]> {
+  const [ps, prices] = await Promise.all([
+    all(env, 'SELECT * FROM products ORDER BY active DESC, sort, name'),
+    all(env, 'SELECT product_id, row_group rg, col_group cg, price_cents price, cost_cents cost FROM prices'),
+  ]);
+  const by = new Map<string, any[]>();
+  for (const { product_id, ...p } of prices) (by.get(product_id) ?? by.set(product_id, []).get(product_id)!).push(p);
+  return ps.map((p) => ({ ...p, layout: JSON.parse(p.layout), prices: by.get(p.id) ?? [] }));
+}
+
+export async function bootstrap(c: Ctx) {
+  const [settings, billTypes, counters, prods, customers, suppliers] = await Promise.all([
+    all(c.env, `SELECT key, value FROM settings WHERE key IN ('company','units','prefs')`),
+    all(c.env, 'SELECT * FROM bill_types ORDER BY sort, key'),
+    all(c.env, 'SELECT * FROM counters'),
+    products(c.env),
+    all(c.env, 'SELECT * FROM customers ORDER BY name COLLATE NOCASE'),
+    all(c.env, 'SELECT * FROM suppliers ORDER BY name COLLATE NOCASE'),
+  ]);
+  const s = Object.fromEntries(settings.map((x) => [x.key, JSON.parse(x.value)]));
+  if (c.user.role !== 'owner') for (const p of prods) for (const x of p.prices) x.cost = null;
+  return { user: c.user, ...s, billTypes, counters, products: prods, customers, suppliers };
+}
+
+export async function saveSettings(c: Ctx) {
+  ownerOnly(c);
+  const b = c.body as any, list = [];
+  const put = (k: string, v: unknown) => list.push(stmt(c.env, 'INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v)));
+  if (b.company) {
+    const o: Record<string, string> = {};
+    for (const k of ['name', 'address', 'phone', 'email', 'reg', 'bank', 'footer']) o[k] = str(b.company[k], k, 500);
+    put('company', o);
+  }
+  if (b.units) {
+    const units = arr(b.units, 'Units', 20).map((u) => ({ key: id(u.key), label: str(u.label, 'Unit name', 12, true), pcs: int(u.pcs, 'Pieces in the unit', 1, 100000) }));
+    if (!units.length) throw new HttpError(400, 'Keep at least one unit');
+    put('units', units);
+  }
+  if (b.prefs) {
+    put('prefs', {
+      chequeDays: int(b.prefs.chequeDays, 'Reminder days', 0, 60), countryCode: str(b.prefs.countryCode, 'Country code', 4).replace(/\D/g, ''),
+      billPaper: oneOf(b.prefs.billPaper, ['A4', 'A5', '80', '58'] as const, 'Paper'),
+      categories: arr(b.prefs.categories, 'Categories', 50).map((x) => str(x, 'Category', 60, true)),
+    });
+  }
+  if (b.billTypes) {
+    arr(b.billTypes, 'Bill types', 20).forEach((t, i) => list.push(stmt(c.env,
+      `INSERT INTO bill_types (key, title, show_company, prefix, next, sort, active) VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT (key) DO UPDATE SET title = excluded.title, show_company = excluded.show_company, prefix = excluded.prefix, next = excluded.next, sort = excluded.sort, active = excluded.active`,
+      id(t.key), str(t.title, 'Bill name', 60, true), flag(t.show_company), str(t.prefix, 'Prefix', 12), int(t.next, 'Next number', 1, 1e9), i, flag(t.active))));
+  }
+  if (b.counters) {
+    for (const t of arr(b.counters, 'Numbers', 10)) list.push(stmt(c.env, 'UPDATE counters SET prefix = ?, next = ? WHERE key = ?', str(t.prefix, 'Prefix', 12), int(t.next, 'Next number', 1, 1e9), id(t.key)));
+  }
+  list.push(audit(c, 'Changed settings', Object.keys(b).join(', ')));
+  await save(c.env, list);
+  return { ok: true };
+}
+
+export function checkLayout(v: any): Layout {
+  if (!v || typeof v !== 'object') throw new HttpError(400, 'The sheet is not valid');
+  const groups = (x: unknown, what: string) => {
+    const g = arr(x, what, 60).map((r) => ({ id: id(r.id, what), label: str(r.label, what, 60) }));
+    if (!g.length || new Set(g.map((r) => r.id)).size !== g.length) throw new HttpError(400, `${what}: add at least one, each different`);
+    return g;
+  };
+  const rowGroups = groups(v.rowGroups, 'Row price groups'), colGroups = groups(v.colGroups, 'Column price groups');
+  const lines = (x: unknown, what: string, gs: { id: string }[]) => {
+    const out = arr(x, what, 120).map((r) => {
+      if (!gs.some((g) => g.id === r.group)) throw new HttpError(400, `${what}: every one needs a price group`);
+      return { id: id(r.id, what), label: str(r.label, what, 60), group: r.group as string, ...(r.blank ? { blank: true } : {}) };
+    });
+    if (!out.length || new Set(out.map((r) => r.id)).size !== out.length) throw new HttpError(400, `${what}: add at least one, each different`);
+    return out;
+  };
+  return { rows: lines(v.rows, 'Rows', rowGroups), cols: lines(v.cols, 'Columns', colGroups), rowGroups, colGroups };
+}
+
+const optMoney = (v: unknown, name: string) => (v === null || v === undefined ? null : int(v, name));
+
+export async function saveProduct(c: Ctx) {
+  ownerOnly(c);
+  const b = c.body, pid = id(c.params[0]), layout = checkLayout(b.layout), name = str(b.name, 'Name', 80, true);
+  const prices = arr(b.prices, 'Prices', 4000).map((p) => ({ rg: id(p.rg), cg: id(p.cg), price: optMoney(p.price, 'Price'), cost: optMoney(p.cost, 'Cost') }))
+    .filter((p) => (p.price !== null || p.cost !== null) && layout.rowGroups.some((g) => g.id === p.rg) && layout.colGroups.some((g) => g.id === p.cg));
+  await save(c.env, [
+    stmt(c.env, `INSERT INTO products (id, name, category, supplier_id, unit_key, layout, discountable, low_pcs, sort, active) VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT (id) DO UPDATE SET name = excluded.name, category = excluded.category, supplier_id = excluded.supplier_id, unit_key = excluded.unit_key,
+      layout = excluded.layout, discountable = excluded.discountable, low_pcs = excluded.low_pcs, sort = excluded.sort, active = excluded.active`,
+      pid, name, str(b.category, 'Category', 60), optId(b.supplier_id, 'Supplier'), id(b.unit_key, 'Unit'), JSON.stringify(layout), flag(b.discountable),
+      int(b.low_pcs, 'Low stock level'), int(b.sort, 'Position'), flag(b.active)),
+    stmt(c.env, 'DELETE FROM prices WHERE product_id = ?', pid),
+    stmt(c.env, `INSERT INTO prices SELECT ?1, json_extract(value,'$.rg'), json_extract(value,'$.cg'), json_extract(value,'$.price'), json_extract(value,'$.cost') FROM json_each(?2)`, pid, JSON.stringify(prices)),
+    audit(c, 'Saved product', name, pid),
+  ]);
+  return { ok: true };
+}
+
+const party = (b: any) => [
+  str(b.name, 'Name', 120, true), str(b.contact, 'Contact person', 120), str(b.phone, 'Phone', 60), str(b.whatsapp, 'WhatsApp', 60),
+  str(b.email, 'Email', 120), str(b.address, 'Address', 400), int(b.opening_cents, 'Opening balance', -1e12), str(b.notes, 'Notes', 2000), flag(b.active),
+];
+const PARTY = ['name', 'contact', 'phone', 'whatsapp', 'email', 'address', 'opening_cents', 'notes', 'active'];
+const upsert = (table: string, cols: string[]) =>
+  `INSERT INTO ${table} (id, ${cols.join(', ')}) VALUES (?${',?'.repeat(cols.length)}) ON CONFLICT (id) DO UPDATE SET ${cols.map((x) => `${x} = excluded.${x}`).join(', ')}`;
+
+export async function saveCustomer(c: Ctx) {
+  const b = c.body, cid = id(c.params[0]);
+  await save(c.env, [
+    stmt(c.env, upsert('customers', [...PARTY, 'town', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']), cid, ...party(b),
+      str(b.town, 'Town', 80), int(b.discount_bp, 'Discount', 0, 10000), oneOf(b.discount_show, ['full', 'amount', 'hidden'] as const, 'Discount display'),
+      optId(b.bill_type, 'Bill type'), int(b.credit_days, 'Credit days', 0, 3650), int(b.credit_limit_cents, 'Credit limit')),
+    audit(c, 'Saved customer', String(b.name), cid),
+  ]);
+  return { ok: true };
+}
+export async function saveSupplier(c: Ctx) {
+  const sid = id(c.params[0]);
+  await save(c.env, [stmt(c.env, upsert('suppliers', PARTY), sid, ...party(c.body)), audit(c, 'Saved supplier', String(c.body.name), sid)]);
+  return { ok: true };
+}
+export async function saveCustomerPrices(c: Ctx) {
+  const cid = id(c.params[0]);
+  const list = arr(c.body.prices, 'Prices', 4000).map((p) => ({ p: id(p.product_id), rg: id(p.rg), cg: id(p.cg), v: int(p.price, 'Price') }));
+  await save(c.env, [
+    stmt(c.env, 'DELETE FROM customer_prices WHERE customer_id = ?', cid),
+    stmt(c.env, `INSERT INTO customer_prices SELECT ?1, json_extract(value,'$.p'), json_extract(value,'$.rg'), json_extract(value,'$.cg'), json_extract(value,'$.v') FROM json_each(?2)`, cid, JSON.stringify(list)),
+    audit(c, 'Changed special prices', `${list.length} prices`, cid),
+  ]);
+  return { ok: true };
+}
+export const customerPrices = (c: Ctx) =>
+  all(c.env, 'SELECT product_id, row_group rg, col_group cg, price_cents price FROM customer_prices WHERE customer_id = ?', id(c.params[0]));
+
+export async function customerBalances(c: Ctx) {
+  const l = await customerLedgers(c.env);
+  const now = today();
+  return [...l].map(([cid, x]) => ({
+    id: cid, balance: x.balance, pending: x.pending, billed: x.billed,
+    overdue: x.bills.filter((b) => b.due_date && b.due_date < now).reduce((a, b) => a + b.total - x.paid.get(b.id)!, 0),
+    last: x.bills.reduce((a, b) => (b.date > a ? b.date : a), ''),
+  }));
+}
+export async function supplierBalances(c: Ctx) {
+  return [...(await supplierLedgers(c.env))].map(([sid, x]) => ({ id: sid, balance: x.balance, pending: x.pending, billed: x.billed }));
+}
+
+export async function customerDetail(c: Ctx) {
+  const cid = id(c.params[0]);
+  const x = (await customerLedgers(c.env, cid)).get(cid);
+  if (!x) throw new HttpError(404, 'Customer not found');
+  const [orders, invoices, payments, prices, top] = await Promise.all([
+    all(c.env, 'SELECT id, number, date, due_date, status FROM orders WHERE customer_id = ? ORDER BY date DESC, number DESC', cid),
+    all(c.env, 'SELECT id, number, title, date, due_date, total_cents, void FROM invoices WHERE customer_id = ? ORDER BY date DESC, number DESC', cid),
+    all(c.env, 'SELECT p.*, i.number invoice_number FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id WHERE p.customer_id = ? ORDER BY p.date DESC, p.number DESC', cid),
+    customerPrices(c),
+    all(c.env, `SELECT p.name, sum(l.pcs) pcs, sum(l.net_cents) cents FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN products p ON p.id = l.product_id
+      WHERE i.customer_id = ? AND i.void = 0 GROUP BY p.id ORDER BY cents DESC`, cid),
+  ]);
+  return {
+    balance: x.balance, pending: x.pending, billed: x.billed, received: x.received, openingLeft: x.openingLeft, orders, payments, prices, top,
+    invoices: invoices.map((i) => ({ ...i, paid_cents: x.paid.get(i.id) ?? 0 })),
+  };
+}
+export async function supplierDetail(c: Ctx) {
+  const sid = id(c.params[0]);
+  const x = (await supplierLedgers(c.env, sid)).get(sid);
+  if (!x) throw new HttpError(404, 'Supplier not found');
+  const [orders, bills, payments] = await Promise.all([
+    all(c.env, 'SELECT id, number, date, due_date, status FROM orders WHERE supplier_id = ? ORDER BY date DESC, number DESC', sid),
+    all(c.env, 'SELECT * FROM supplier_bills WHERE supplier_id = ? ORDER BY date DESC', sid),
+    all(c.env, 'SELECT * FROM payments WHERE supplier_id = ? ORDER BY date DESC, number DESC', sid),
+  ]);
+  return { balance: x.balance, pending: x.pending, billed: x.billed, received: x.received, orders, bills, payments };
+}
+export async function activity(c: Ctx) {
+  const ref = c.url.searchParams.get('ref');
+  if (ref) return all(c.env, 'SELECT * FROM audit WHERE ref_id = ? ORDER BY id DESC LIMIT 50', ref);
+  ownerOnly(c);
+  return all(c.env, 'SELECT * FROM audit ORDER BY id DESC LIMIT 200');
+}
+export async function backup(c: Ctx) {
+  ownerOnly(c);
+  const tables = ['settings', 'counters', 'bill_types', 'suppliers', 'customers', 'products', 'prices', 'customer_prices', 'orders', 'order_sheets', 'order_cells',
+    'invoices', 'invoice_lines', 'invoice_sheets', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'audit'];
+  const res = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''}`)));
+  await audit(c, 'Downloaded a backup', '').run();
+  return { made: new Date().toISOString(), tables: Object.fromEntries(tables.map((t, i) => [t, res[i].results])) };
+}
+export async function search(c: Ctx) {
+  const q = str(c.url.searchParams.get('q'), 'Search', 60);
+  if (q.length < 2) return [];
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+  return all(c.env, `
+    SELECT * FROM (SELECT 'customer' kind, id, name title, town || CASE WHEN phone <> '' THEN '  ' || phone ELSE '' END detail FROM customers WHERE name LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\' OR town LIKE ?1 ESCAPE '\\' LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT 'bill', i.id, i.number, c.name || CASE WHEN i.void THEN '  cancelled' ELSE '' END FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.number LIKE ?1 ESCAPE '\\' ORDER BY i.date DESC LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT 'order', o.id, o.number, coalesce(c.name, s.name) FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.number LIKE ?1 ESCAPE '\\' ORDER BY o.date DESC LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT 'cheque', p.id, 'Cheque ' || p.cheque_no, coalesce(c.name, s.name) FROM payments p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.cheque_no LIKE ?1 ESCAPE '\\' AND p.void = 0 LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT 'supplier', id, name, phone FROM suppliers WHERE name LIKE ?1 ESCAPE '\\' LIMIT 4)`, like);
+}

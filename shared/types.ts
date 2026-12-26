@@ -1,0 +1,49 @@
+export interface Group { id: string; label: string }
+export interface Row { id: string; label: string; group: string; blank?: boolean }
+export interface Col { id: string; label: string; group: string }
+export interface Layout { rows: Row[]; cols: Col[]; rowGroups: Group[]; colGroups: Group[] }
+/** o = ordered pieces, s = pieces actually found (null until checked) */
+export interface Cell { r: string; c: string; o: number; s: number | null }
+export interface Unit { key: string; label: string; pcs: number }
+
+export interface PriceRow { rg: string; cg: string; price: number | null; cost: number | null }
+export interface Product {
+  id: string; name: string; category: string; supplier_id: string | null; unit_key: string; layout: Layout;
+  discountable: number; track_stock: number; low_pcs: number; sort: number; active: number; prices: PriceRow[];
+}
+export interface Sheet { id: string; product_id: string; title: string; layout: Layout; unit_label: string; unit_pcs: number; cells: Cell[]; invoice_id?: string | null; invoice_number?: string | null }
+export type DiscountShow = 'full' | 'amount' | 'hidden';
+export interface Party {
+  id: string; name: string; contact: string; phone: string; whatsapp: string; email: string; address: string;
+  opening_cents: number; notes: string; active: number;
+}
+export interface Customer extends Party { town: string; discount_bp: number; discount_show: DiscountShow; bill_type: string | null; credit_days: number; credit_limit_cents: number }
+export type Supplier = Party;
+export interface BillType { key: string; title: string; show_company: number; prefix: string; next: number; sort: number; active: number }
+export interface Company { name: string; address: string; phone: string; email: string; reg: string; bank: string; footer: string }
+export interface Prefs { chequeDays: number; countryCode: string; billPaper: Paper; categories: string[] }
+export type Paper = 'A4' | 'A5' | '80' | '58';
+export interface User { id: string; username: string; name: string; role: 'owner' | 'staff'; active?: number }
+
+export interface Order {
+  id: string; number: string; kind: 'customer' | 'supplier'; customer_id: string | null; supplier_id: string | null;
+  party_name: string; date: string; due_date: string | null; status: string; notes: string; version: number; sheets: Sheet[];
+}
+export interface Line {
+  id?: string; sheet_id: string | null; product_id: string | null; row_group: string | null; col_group: string | null;
+  description: string; unit_label: string; unit_pcs: number; pcs: number; rate_cents: number; discountable: number;
+  amount_cents?: number; net_cents?: number;
+}
+export interface Invoice {
+  id: string; number: string; type_key: string; title: string; show_company: number; customer_id: string; order_id: string | null;
+  date: string; due_date: string | null; discount_mode: 'percent' | 'amount'; discount_value: number; discount_show: DiscountShow;
+  gross_cents: number; discount_cents: number; total_cents: number; notes: string; void: number; version: number; lines: Line[];
+  paid_cents?: number;
+}
+export interface Payment {
+  id: string; number: string; direction: 'in' | 'out'; customer_id: string | null; supplier_id: string | null; party_name?: string;
+  invoice_id: string | null; invoice_number?: string | null; date: string; method: 'cash' | 'cheque' | 'bank' | 'return'; amount_cents: number;
+  cheque_no: string | null; bank: string | null; cheque_date: string | null; cheque_status: ChequeStatus | null; status_date: string | null; notes: string; void: number;
+}
+export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced';
+export interface Alert { kind: 'cheque' | 'delivery' | 'overdue' | 'stock' | 'cheque_out'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number }
