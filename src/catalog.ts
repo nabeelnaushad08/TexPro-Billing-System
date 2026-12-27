@@ -185,14 +185,6 @@ export async function activity(c: Ctx) {
   ownerOnly(c);
   return all(c.env, 'SELECT * FROM audit ORDER BY id DESC LIMIT 200');
 }
-export async function backup(c: Ctx) {
-  ownerOnly(c);
-  const tables = ['settings', 'counters', 'bill_types', 'suppliers', 'customers', 'products', 'prices', 'customer_prices', 'orders', 'order_sheets', 'order_cells',
-    'invoices', 'invoice_lines', 'invoice_sheets', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'audit'];
-  const res = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''}`)));
-  await audit(c, 'Downloaded a backup', '').run();
-  return { made: new Date().toISOString(), tables: Object.fromEntries(tables.map((t, i) => [t, res[i].results])) };
-}
 export async function search(c: Ctx) {
   const q = str(c.url.searchParams.get('q'), 'Search', 60);
   if (q.length < 2) return [];

@@ -17,7 +17,9 @@
     "build": "vite build",
     "test": "vitest run",
     "test:api": "npm run build && node test/run.mjs api",
-    "test:ui": "npm run build && node test/run.mjs ui"
+    "test:ui": "npm run build && node test/run.mjs ui",
+    "test:backup": "npm run build && node test/run.mjs backup",
+    "test:speed": "npm run build && node test/run.mjs speed"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
@@ -30,6 +32,7 @@
     "wrangler": "4.172.1"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@fontsource-variable/libre-franklin": "^6.0.0",
     "jspdf": "^4.2.1",
     "react": "^19.3.1",

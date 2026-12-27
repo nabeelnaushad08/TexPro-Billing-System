@@ -5,6 +5,10 @@ import * as ord from './orders';
 import * as inv from './invoices';
 import * as mon from './money';
 import * as push from './push';
+import * as bak from './backup';
+import * as drv from './gdrive';
+import * as asst from './assistant';
+export { BackupJob } from './backup';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
 const routes: [string, RegExp, Handler][] = ([
@@ -47,7 +51,19 @@ const routes: [string, RegExp, Handler][] = ([
   ['GET', 'reports', mon.report],
   ['GET', 'search', cat.search],
   ['GET', 'activity', cat.activity],
-  ['GET', 'backup', cat.backup],
+  ['GET', 'backups', bak.listBackups],
+  ['POST', 'backups', bak.makeBackup],
+  ['GET', `backups/${ID}/file`, bak.downloadBackup],
+  ['GET', 'drive', drv.driveSetup],
+  ['PUT', 'drive', drv.saveDriveClient],
+  ['POST', 'drive/connect', drv.connectDrive],
+  ['GET', 'drive/callback', drv.driveCallback],
+  ['POST', `drive/${ID}/remove`, drv.removeDrive],
+  ['POST', 'assistant', asst.understand],
+  ['POST', 'assistant/hear', asst.hear],
+  ['GET', 'assistant/find', asst.find],
+  ['GET', 'assistant/setup', asst.setupInfo],
+  ['PUT', 'assistant/setup', asst.saveSetup],
   ['GET', 'push', push.pushKey],
   ['POST', 'push', push.subscribe],
 ] as [string, string, Handler][]).map(([m, p, h]) => [m, new RegExp(`^/api/${p}$`), h]);
@@ -100,7 +116,8 @@ export default {
     res.headers.set('x-content-type-options', 'nosniff');
     return res;
   },
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(push.morning(env));
+  async scheduled(event, env, ctx) {
+    if (event.cron === '30 20 * * SAT') return void ctx.waitUntil(bak.startBackup(env, 'Automatic'));
+    ctx.waitUntil(Promise.all([push.morning(env), bak.catchUp(env)]));
   },
 } satisfies ExportedHandler<AppEnv>;

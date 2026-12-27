@@ -46,4 +46,4 @@ export interface Payment {
   cheque_no: string | null; bank: string | null; cheque_date: string | null; cheque_status: ChequeStatus | null; status_date: string | null; notes: string; void: number;
 }
 export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced';
-export interface Alert { kind: 'cheque' | 'delivery' | 'overdue' | 'stock' | 'cheque_out'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number }
+export interface Alert { kind: 'cheque' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'backup'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number }

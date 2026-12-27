@@ -2,14 +2,15 @@
 // node test/run.mjs api        node test/run.mjs ui <folder for pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-const [name, ...rest] = process.argv.slice(2), port = name === 'ui' ? 8801 : 8802, dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
+const [name, ...rest] = process.argv.slice(2), port = { ui: 8811, api: 8812, speed: 8813, backup: 8814 }[name], dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
 fs.rmSync(dir, { recursive: true, force: true });
 execFileSync(process.execPath, [wr, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir], { stdio: 'ignore', env: { ...process.env, CI: '1' } });
-const s = spawn(process.execPath, [wr, 'dev', '--port', port, '--inspector-port', port + 1000, '--persist-to', dir, '--var', 'SETUP_CODE:TEST-CODE', '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'] });
+if (['speed', 'backup'].includes(name)) console.log(execFileSync(process.execPath, ['--no-warnings', 'test/seed.mjs', dir, ...(name === 'backup' ? ['1500'] : [])]).toString().trim());
+const s = spawn(process.execPath, [wr, 'dev', '--port', port, '--inspector-port', port + 1000, '--persist-to', dir, '--var', 'SETUP_CODE:TEST-CODE', '--var', 'GOOGLE_TEST:http://localhost:8815', '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; for (const o of [s.stdout, s.stderr]) o.on('data', (d) => (log += d));
 const url = `http://localhost:${port}`;
 for (let i = 0; i < 150; i++) { try { if ((await fetch(url + '/api/health')).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }
-const t = spawn(process.execPath, [`test/${name}.mjs`, url, ...rest], { stdio: 'inherit' });
+const t = spawn(process.execPath, ['--no-warnings', `test/${name}.mjs`, url, ...rest], { stdio: 'inherit' });
 const code = await new Promise((r) => t.on('exit', r));
 const bad = log.split('\n').filter((l) => /Request failed|Reminder failed|Uncaught/.test(l)); if (bad.length) console.log(bad.join('\n'));
 if (process.platform === 'win32') execFileSync('taskkill', ['/T', '/F', '/PID', String(s.pid)], { stdio: 'ignore' }); else s.kill();

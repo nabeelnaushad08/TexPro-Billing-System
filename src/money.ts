@@ -2,6 +2,7 @@
 import { type AppEnv, type Ctx, HttpError, all, audit, bump, date, id, int, nextNumber, one, oneOf, optId, ownerOnly, save, stmt, str } from './lib';
 import { addDays, daysBetween, formatMoney, niceDate, today } from '../shared/calc';
 import { customerLedgers, supplierLedgers } from './ledger';
+import { backupTrouble } from './backup';
 import type { Alert } from '../shared/types';
 
 export const listPayments = (c: Ctx) => all(c.env, `
@@ -87,12 +88,14 @@ export async function alerts(env: AppEnv): Promise<Alert[]> {
     all(env, `SELECT p.id, p.name, count(*) n FROM (SELECT product_id, sum(pcs) pcs FROM stock_moves GROUP BY product_id, row_id, col_id) m
       JOIN products p ON p.id = m.product_id WHERE p.active = 1 AND p.low_pcs > 0 AND m.pcs <= p.low_pcs GROUP BY p.id`),
   ]);
+  const trouble = await backupTrouble(env);
   const out: Alert[] = cheques.map((q) => ({
     kind: q.direction === 'in' ? 'cheque' : 'cheque_out', level: q.cheque_date <= now ? 'now' : 'soon', amount: q.amount_cents, link: '/cheques',
     text: q.direction === 'in' ? `Bank the cheque from ${q.name}` : `Your cheque to ${q.name} is due`,
     detail: `Cheque ${q.cheque_no}${q.bank ? ', ' + q.bank : ''}, dated ${niceDate(q.cheque_date)} (${when(q.cheque_date, now)})`,
   }));
   for (const o of orders) out.push({ kind: 'delivery', level: o.due_date <= now ? 'now' : 'soon', link: `/orders/${o.id}`, text: `Deliver ${o.number} to ${o.name}`, detail: `Needed ${when(o.due_date, now)}` });
+  if (trouble) out.push({ kind: 'backup', level: 'now', link: '/settings?tab=data', text: 'Check the backup', detail: trouble });
   const name = new Map(names.map((n) => [n.id, n.name]));
   for (const [cid, l] of ledgers) {
     const late = l.bills.filter((b) => b.due_date && b.due_date < now && l.paid.get(b.id)! < b.total);
