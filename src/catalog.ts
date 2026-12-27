@@ -250,14 +250,6 @@ export async function activity(c: Ctx) {
   const q = `%${str(c.url.searchParams.get('q'), 'Search', 60).replace(/[\\%_]/g, '\\$&')}%`, before = Number(c.url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
   return all(c.env, `SELECT * FROM audit WHERE id < ?1 AND (user_name || ' ' || action || ' ' || detail) LIKE ?2 ESCAPE '\\' ORDER BY id DESC LIMIT 200`, before, q);
 }
-export async function backup(c: Ctx) {
-  const tables = ['settings', 'counters', 'bill_types', 'suppliers', 'customers', 'products', 'prices', 'customer_prices', 'orders', 'order_sheets', 'order_cells',
-    'invoices', 'invoice_lines', 'invoice_sheets', 'invoice_versions', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'stock_counts', 'return_items', 'deliveries', 'delivery_events', 'delivery_items', 'audit',
-    'contact_lists', 'contacts', 'opt_outs', 'campaigns', 'campaign_runs', 'campaign_sends'];
-  const res = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''}`)));
-  await audit(c, 'Downloaded a backup', '').run();
-  return { made: new Date().toISOString(), tables: Object.fromEntries(tables.map((t, i) => [t, res[i].results])) };
-}
 export async function search(c: Ctx) {
   const q = str(c.url.searchParams.get('q'), 'Search', 60);
   if (q.length < 2) return [];

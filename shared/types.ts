@@ -63,4 +63,4 @@ export interface Payment {
   cheque_no: string | null; bank: string | null; cheque_date: string | null; cheque_status: ChequeStatus | null; status_date: string | null; notes: string; void: number; goods?: 'items' | 'none' | null;
 }
 export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced';
-export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'campaign'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. */ need: Perm[]; /** Set when it is for one person only. */ user?: string }
+export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'backup' | 'campaign'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. An empty list means only the owner. */ need: Perm[]; /** Set when it is for one person only. */ user?: string }

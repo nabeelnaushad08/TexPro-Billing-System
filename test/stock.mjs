@@ -1,12 +1,13 @@
 // Follows the stock through everything that can throw it off: node test/run.mjs stock
 import assert from 'node:assert/strict';
+import { gunzipSync } from 'node:zlib';
 const base = process.argv[2], uid = () => crypto.randomUUID(), K = 'a'.repeat(64);
 const client = () => {
   let cookie = '';
   const go = async (method, path, body) => { const r = await fetch(base + '/api/' + path, { method, headers: { cookie, ...(method === 'GET' ? {} : { origin: base, 'content-type': 'application/json' }) }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) }); const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0]; return { status: r.status, data: await r.json() }; };
   const ok = async (...a) => { const r = await go(...a); assert.equal(r.status, 200, `${a[0]} ${a[1]}: ${JSON.stringify(r.data)}`); return r.data; };
   const no = async (st, ...a) => { const r = await go(...a); assert.equal(r.status, st, `${a[0]} ${a[1]} gave ${r.status}: ${JSON.stringify(r.data)}`); return r.data.error; };
-  return { go, ok, no };
+  return { go, ok, no, raw: (path) => fetch(base + '/api/' + path, { headers: { cookie } }) };
 };
 let n = 0; const step = (t) => console.log(`ok ${++n} ${t}`), pause = () => new Promise((r) => setTimeout(r, 15));
 const a = client(), T = new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10);
@@ -19,6 +20,14 @@ const count = (pid, cells, x = {}) => a.go('POST', `stock/${pid}/count`, { cells
 const line = (pcs, x = {}) => ({ sheet_id: null, product_id: 'apsara', row_group: 'white', col_group: '30-34', description: 'Apsara White', unit_label: 'Doz', unit_pcs: 12, pcs, rate_cents: 10000, discountable: 1, ...x });
 const bill = (lines, x = {}) => ({ type_key: 'company', title: 'INVOICE', show_company: 1, customer_id: shop, order_id: null, sheet_ids: [], date: T, due_date: null, discount_mode: 'percent', discount_value: 0, discount_show: 'full', notes: '', lines, expect_total: lines.reduce((t, l) => t + l.pcs * l.rate_cents, 0), ...x });
 const W = 'apsara|white|32', B = 'apsara|white|34', w = (pcs, c = '32') => ({ r: 'white', c, pcs }), hist = (q = '?r=white&c=32') => a.ok('GET', `stock/apsara/history${q}`);
+
+// every table as the weekly backup keeps it
+const copy = async () => {
+  const { id } = await a.ok('POST', 'backups'); let b; for (let i = 0; i < 200; i++) { b = (await a.ok('GET', 'backups')).list.find((x) => x.id === id); if (b.status !== 'running') break; await new Promise((r) => setTimeout(r, 150)); } assert.equal(b.status, 'ok');
+  const [head, ...lines] = gunzipSync(Buffer.from(await (await a.raw(`backups/${id}/file`)).arrayBuffer())).toString().trim().split('\n').map((x) => JSON.parse(x)), cols = Object.fromEntries(head.tables.map((x) => [x.name, x.cols])), out = {}; let t;
+  for (const x of lines) if (Array.isArray(x)) out[t].push(Object.fromEntries(x.map((v, i) => [cols[t][i], v]))); else if (x.t) out[t = x.t] ??= [];
+  return out;
+};
 
 // a bill made before anything was counted
 const early = uid(); let e = await a.ok('PUT', `invoices/${early}`, bill([line(24, { boxes: [w(24)] })])); assert.equal(await of(W), undefined);
@@ -84,12 +93,12 @@ step('an order takes out what was found, not what was ordered; packed goods are 
 const ret = (x) => ({ direction: 'in', customer_id: shop, date: T, method: 'return', notes: '', ...x }), it = (pcs, value, x = {}) => ({ product_id: 'apsara', row_group: 'white', col_group: '30-34', damaged: 0, boxes: [w(pcs)], value_cents: value, ...x }), r1 = uid();
 await a.no(400, 'PUT', `payments/${uid()}`, ret({ amount_cents: 60000, items: [it(6, 50000)] })); await a.no(400, 'PUT', `payments/${uid()}`, ret({ amount_cents: 210000, invoice_id: cb, items: [it(21, 210000)] }));
 await a.ok('PUT', `payments/${r1}`, ret({ amount_cents: 80000, invoice_id: cb, items: [it(6, 60000), it(2, 20000, { damaged: 1 })] })); assert.equal(await of(W), 175);
-const back = (await a.ok('GET', 'backup')).tables; assert.deepEqual(back.return_items.map((x) => [x.payment_id, x.row_group, x.col_group, x.description, x.pcs, x.value_cents, x.cost_cents, x.damaged]).sort((x, y) => y[4] - x[4]), [[r1, 'white', '30-34', 'Apsara White 30/32/34', 6, 60000, 7000, 0], [r1, 'white', '30-34', 'Apsara White 30/32/34', 2, 20000, 7000, 1]]); assert(back.stock_counts.length > 3);
+const back = (await copy()); assert.deepEqual(back.return_items.map((x) => [x.payment_id, x.row_group, x.col_group, x.description, x.pcs, x.value_cents, x.cost_cents, x.damaged]).sort((x, y) => y[4] - x[4]), [[r1, 'white', '30-34', 'Apsara White 30/32/34', 6, 60000, 7000, 0], [r1, 'white', '30-34', 'Apsara White 30/32/34', 2, 20000, 7000, 1]]); assert(back.stock_counts.length > 3);
 assert(!JSON.stringify(await a.ok('GET', `payments/${r1}/goods`)).includes('cost')); await a.no(400, 'PUT', `payments/${uid()}`, ret({ amount_cents: 130000, invoice_id: cb, items: [it(13, 130000)] }));
 for (let x = 0; x < 2; x++) await a.ok('POST', `payments/${r1}/void`, {}); assert.equal(await of(W), 169); await a.ok('PUT', `payments/${uid()}`, ret({ amount_cents: 1000, no_goods: true }));
 const r2 = uid(); await a.ok('PUT', `payments/${r2}`, ret({ amount_cents: 10000 })); o = await a.ok('GET', 'stock/open'); assert.deepEqual(o.returns.map((x) => x.id), [r2]);
 await a.ok('POST', `payments/${r2}/goods`, { items: [it(1, 10000)] }); await a.no(409, 'POST', `payments/${r2}/goods`, { items: [it(1, 10000)] }); assert.equal(await of(W), 170); assert.equal((await a.ok('GET', 'stock/open')).returns.length, 0);
-assert.equal((await a.ok('GET', 'backup')).tables.return_items.find((x) => x.payment_id === r2).cost_cents, null);
+assert.equal((await copy()).return_items.find((x) => x.payment_id === r2).cost_cents, null);
 await a.ok('PUT', `payments/${uid()}`, { direction: 'out', supplier_id: sup, date: T, method: 'return', notes: '', amount_cents: 70000, items: [it(10, 70000)] }); assert.equal(await of(W), 160);
 step('returned goods go back on the shelf, damaged ones do not, and goods sent back to a supplier leave');
 
@@ -114,6 +123,6 @@ const join = async (role) => { const c = client(), username = role + 'x'; await 
 const st = await join('stores'), acc = await join('accounts'), tk = await join('orders');
 assert((await st.ok('GET', 'stock/apsara/history')).every((x) => x.party === null && x.link === null)); assert.deepEqual([(o = await st.ok('GET', 'stock/open')).bills, o.returns], [[], []]); await st.ok('POST', 'stock/apsara/count', { cells: [{ r: 'black', c: '32', pcs: 5 }] });
 for (const x of ['stock/open', 'stock/apsara/history']) await acc.no(403, 'GET', x); await tk.no(403, 'POST', 'stock/apsara/count', { cells: [] }); await tk.no(403, 'GET', `payments/${r2}/goods`);
-const sum = {}; for (const m of (await a.ok('GET', 'backup')).tables.stock_moves) sum[`${m.product_id}|${m.row_id}|${m.col_id}`] = (sum[`${m.product_id}|${m.row_id}|${m.col_id}`] ?? 0) + m.pcs; for (const [x, v] of Object.entries(await stock())) assert.equal(v, sum[x] ?? 0, x);
+const sum = {}; for (const m of (await copy()).stock_moves) sum[`${m.product_id}|${m.row_id}|${m.col_id}`] = (sum[`${m.product_id}|${m.row_id}|${m.col_id}`] ?? 0) + m.pcs; for (const [x, v] of Object.entries(await stock())) assert.equal(v, sum[x] ?? 0, x);
 step('each login sees only its part, and every figure is the sum of its history');
 console.log('ALL STOCK CHECKS PASSED');

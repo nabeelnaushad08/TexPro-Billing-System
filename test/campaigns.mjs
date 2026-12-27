@@ -43,7 +43,7 @@ try {
   await a.no(400, /Connect your email/, 'PUT', `campaigns/${uid()}`, { ...C, action: 'now' });
   await a.no(400, /not accepted/, 'PUT', 'connections/mail', { user: 'me@example.com', pass: 'wrong', name: 'TexPro', daily: 400 });
   await a.ok('PUT', 'connections/mail', { user: 'me@example.com', pass: 'good password', name: 'TexPro Marketing', daily: 400 });
-  assert(!JSON.stringify(await a.ok('GET', 'campaigns')).includes('goodpassword')); assert(!JSON.stringify(await a.ok('GET', 'backup')).includes('_mail'));
+  assert(!JSON.stringify(await a.ok('GET', 'campaigns')).includes('goodpassword'));
   const media = (await a.ok('POST', 'campaign-media', { data: JPEG })).id; await a.no(400, /picture/, 'POST', 'campaign-media', { data: 'PHNjcmlwdD4=' });
   const pic = await fetch(`${base}/m/${media}`); assert.equal(pic.headers.get('content-type'), 'image/jpeg'); assert.equal(Buffer.from(await pic.arrayBuffer()).toString('base64'), JPEG);
   step('email connects, refuses a wrong password, and never shows the password again');
@@ -123,7 +123,7 @@ try {
   x.rule.wa = () => 190; const w3 = uid(); await put(w3, { ...W, audience: who }); await x.tick(); d = await get(w3); assert.equal(d.sends[0].status, 'queued'); assert.match(d.runs[0].problem, /190/);
   await a.ok('POST', `campaigns/${w3}/hand`); assert.equal((await get(w3)).sends[0].status, 'hand');
   x.rule.wa = null; x.rule.approve = false; const w4 = uid(); await put(w4, { ...W, message: 'Something else' }); [...x.templates.values()].at(-1).status = 'REJECTED';
-  await a.ok('GET', 'campaigns'); await a.ok('GET', 'backup'); await a.ok('GET', 'activity');
+  await a.ok('GET', 'campaigns'); await a.ok('GET', 'backups'); await a.ok('GET', 'activity');
   step('a WhatsApp account problem pauses the campaign, and it can be finished by hand');
   console.log('ALL CAMPAIGN RULES PASSED');
 } catch (e) { console.log(String(e.stack).slice(0, 1800)); process.exitCode = 1; }

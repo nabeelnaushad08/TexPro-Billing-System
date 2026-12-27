@@ -9,6 +9,9 @@ import * as stk from './stock';
 import * as pic from './pictures';
 import * as profit from './profit';
 import * as push from './push';
+import * as bak from './backup';
+import * as drv from './gdrive';
+export { BackupJob } from './backup';
 import * as camp from './campaigns';
 import { tick } from './sending';
 import { publicPage } from './page';
@@ -102,7 +105,14 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', `invoices/${ID}/costs`, 'costs.view', profit.saveInvoiceCosts],
   ['GET', 'search', 'any', cat.search],
   ['GET', 'activity', ['activity.view', 'bills.view', 'payments.view', 'suppliers.money'], cat.activity],
-  ['GET', 'backup', 'owner', cat.backup],
+  ['GET', 'backups', 'owner', bak.listBackups],
+  ['POST', 'backups', 'owner', bak.makeBackup],
+  ['GET', `backups/${ID}/file`, 'owner', bak.downloadBackup],
+  ['GET', 'drive', 'owner', drv.driveSetup],
+  ['PUT', 'drive', 'owner', drv.saveDriveClient],
+  ['POST', 'drive/connect', 'owner', drv.connectDrive],
+  ['GET', 'drive/callback', 'owner', drv.driveCallback],
+  ['POST', `drive/${ID}/remove`, 'owner', drv.removeDrive],
   ['GET', 'push', 'any', push.pushKey],
   ['POST', 'push', 'any', push.subscribe],
 ] as [string, string, Who, Handler][]).map(([m, p, w, h]) => [m, new RegExp(`^/api/${p}$`), w, h]);
@@ -165,6 +175,10 @@ export default {
     return res;
   },
   async scheduled(event, env, ctx) {
+    // Each trigger in wrangler.jsonc does its own work only.
+    if (event.cron === '30 20 * * SAT') ctx.waitUntil(bak.startBackup(env, 'Automatic'));
+    // Every morning: if the weekly backup was missed or failed, it is made now.
+    if (event.cron === '30 2 * * *') ctx.waitUntil(bak.catchUp(env));
     // 8:00 brings the day's work. 14:00 only reminds people whose urgent work is still waiting.
     if (event.cron === '30 2 * * *') ctx.waitUntil(push.remind(env, false));
     if (event.cron === '30 8 * * *') ctx.waitUntil(push.remind(env, true));

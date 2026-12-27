@@ -54,7 +54,8 @@ async function limit(env: AppEnv, keys: string[]) {
 const failed = (env: AppEnv, keys: string[]) =>
   env.DB.batch(keys.map((k) => stmt(env, 'INSERT INTO login_attempts (key, at) VALUES (?,?)', k, Date.now())));
 
-export const needsSetup = async (env: AppEnv) => !(await one(env, 'SELECT 1 FROM users LIMIT 1'));
+/** True on a new system, and on one just restored from a backup: backups never hold passwords, so nobody can sign in yet. */
+export const needsSetup = async (env: AppEnv) => !(await one(env, `SELECT 1 FROM users WHERE hash <> '' LIMIT 1`));
 
 export async function setup(env: AppEnv, req: Request, body: any): Promise<Response> {
   const keys = ['setup:' + (req.headers.get('cf-connecting-ip') ?? '')];
@@ -64,10 +65,13 @@ export async function setup(env: AppEnv, req: Request, body: any): Promise<Respo
     await failed(env, keys);
     throw new HttpError(403, 'That set-up code is not right');
   }
-  const user: User = { id: crypto.randomUUID(), username: username(body.username), name: str(body.name, 'Your name', 80, true), role: 'owner', perms: ALL, phone: '', works_for: 'company' };
+  const uname = username(body.username), old = await one<{ id: string }>(env, 'SELECT id FROM users WHERE username = ?', uname);
+  const user: User = { id: old?.id ?? crypto.randomUUID(), username: uname, name: str(body.name, 'Your name', 80, true), role: 'owner', perms: ALL, phone: '', works_for: 'company' };
   const s = await secret(key(body.key));
-  const r = await stmt(env, `INSERT INTO users (id, username, name, role, salt, hash) SELECT ?,?,?,'owner',?,? WHERE NOT EXISTS (SELECT 1 FROM users)`,
-    user.id, user.username, user.name, s.salt, s.hash).run();
+  const free = `NOT EXISTS (SELECT 1 FROM users WHERE hash <> '')`;
+  const r = await (old
+    ? stmt(env, `UPDATE users SET name = ?, role = 'owner', active = 1, salt = ?, hash = ? WHERE id = ? AND ${free}`, user.name, s.salt, s.hash, user.id)
+    : stmt(env, `INSERT INTO users (id, username, name, role, salt, hash) SELECT ?,?,?,'owner',?,? WHERE ${free}`, user.id, user.username, user.name, s.salt, s.hash)).run();
   if (!r.meta.changes) throw new HttpError(409, 'The system is already set up. Sign in instead.');
   return start(env, user);
 }
