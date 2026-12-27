@@ -1,7 +1,8 @@
 // Phone and desktop reminders. Each morning every signed-up device gets an empty "wake up" message;
 // the device then asks this server, with its own sign-in, what to show. No business details pass through Google or Apple.
 import { type AppEnv, type Ctx, HttpError, all, one, stmt } from './lib';
-import { alerts } from './money';
+import { allAlerts, forUser } from './money';
+import { person } from './auth';
 
 const b64 = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const HOSTS = [/^fcm\.googleapis\.com$/, /\.push\.services\.mozilla\.com$/, /\.notify\.windows\.com$/, /\.push\.apple\.com$/];
@@ -37,7 +38,8 @@ async function send(env: AppEnv, endpoint: string): Promise<boolean> {
 }
 
 export async function morning(env: AppEnv) {
-  if (!(await alerts(env)).length) return;
-  const subs = await all<{ endpoint: string }>(env, 'SELECT p.endpoint FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.active = 1 LIMIT 40');
+  const list = await allAlerts(env);
+  if (!list.length) return;
+  const subs = (await all(env, 'SELECT p.endpoint, u.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.active = 1')).filter((s) => forUser(list, person(s)).length).slice(0, 40);
   await Promise.all(subs.map((s) => send(env, s.endpoint).catch((e) => console.error('Reminder failed', e))));
 }
