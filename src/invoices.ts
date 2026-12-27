@@ -1,6 +1,7 @@
 import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, date, flag, id, int, mustHaveChanged, need, one, oneOf, optDate, optId, save, stmt, str } from './lib';
 import { calcInvoice, summarise, today } from '../shared/calc';
 import { customerLedgers } from './ledger';
+import { lineCosts } from './profit';
 import type { Invoice } from '../shared/types';
 
 export async function listInvoices(c: Ctx) {
@@ -35,7 +36,7 @@ export async function saveInvoice(c: Ctx) {
   if (old && old.customer_id !== customer) throw new HttpError(409, 'The customer of a saved bill cannot change. Cancel it and make a new one.');
 
   const lines = arr(b.lines, 'Lines', 500).map((l) => ({
-    sheet_id: optId(l.sheet_id), product_id: optId(l.product_id, 'Product'), row_group: optId(l.row_group), col_group: optId(l.col_group),
+    id: optId(l.id), sheet_id: optId(l.sheet_id), product_id: optId(l.product_id, 'Product'), row_group: optId(l.row_group), col_group: optId(l.col_group),
     description: str(l.description, 'Description', 200, true), unit_label: str(l.unit_label, 'Unit', 12, true), unit_pcs: int(l.unit_pcs, 'Unit', 1, 100000),
     pcs: int(l.pcs, 'Quantity', 1, 1e7), rate_cents: int(l.rate_cents, 'Rate', 0, 1e9), discountable: flag(l.discountable),
     keep: ['customer', 'standard'].includes(l.keep) ? (l.keep as string) : '',
@@ -73,12 +74,8 @@ export async function saveInvoice(c: Ctx) {
   try { sum = calcInvoice(lines, d); } catch (e) { throw new HttpError(400, (e as Error).message); }
   if (sum.total !== b.expect_total) throw new HttpError(409, 'The total on your screen does not match. Refresh the page and try again.');
 
-  const [costs, oldLines] = await Promise.all([
-    all(c.env, 'SELECT product_id p, row_group rg, col_group cg, cost_cents cost FROM prices WHERE cost_cents IS NOT NULL'),
-    old ? all(c.env, 'SELECT product_id p, row_group rg, col_group cg, cost_cents cost FROM invoice_lines WHERE invoice_id = ? AND cost_cents IS NOT NULL', iid) : [],
-  ]);
-  const cost = new Map([...costs, ...oldLines].map((x) => [`${x.p}|${x.rg}|${x.cg}`, x.cost]));
-  const rows = lines.map((l, i) => ({ ...l, id: crypto.randomUUID(), sort: i, amount: sum.lines[i].amount, net: sum.lines[i].net, cost: cost.get(`${l.product_id}|${l.row_group}|${l.col_group}`) ?? null }));
+  const costs = await lineCosts(c.env, lines, old ? iid : null);
+  const rows = lines.map((l, i) => ({ ...l, id: crypto.randomUUID(), sort: i, amount: sum.lines[i].amount, net: sum.lines[i].net, ...costs[i] }));
   const type = id(b.type_key, 'Bill type');
   const head = [str(b.title, 'Bill name', 60, true), flag(b.show_company), date(b.date, 'Date'), optDate(b.due_date, 'Due date'), d.mode, d.value, d.show, sum.gross, sum.discount, sum.total, str(b.notes, 'Notes', 2000)];
 
@@ -94,8 +91,8 @@ export async function saveInvoice(c: Ctx) {
       stmt(c.env, 'UPDATE bill_types SET next = next + 1 WHERE key = ?', type),
     ];
   const f = (k: string) => `json_extract(value,'$.${k}')`;
-  list.push(stmt(c.env, `INSERT INTO invoice_lines (id, invoice_id, sort, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, cost_cents)
-    SELECT ${f('id')}, ?1, ${['sort', 'sheet_id', 'product_id', 'row_group', 'col_group', 'description', 'unit_label', 'unit_pcs', 'pcs', 'rate_cents', 'amount', 'net', 'discountable', 'cost'].map(f).join(', ')} FROM json_each(?2)`, iid, JSON.stringify(rows)));
+  list.push(stmt(c.env, `INSERT INTO invoice_lines (id, invoice_id, sort, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, cost_cents, std_cents)
+    SELECT ${f('id')}, ?1, ${['sort', 'sheet_id', 'product_id', 'row_group', 'col_group', 'description', 'unit_label', 'unit_pcs', 'pcs', 'rate_cents', 'amount', 'net', 'discountable', 'cost', 'std'].map(f).join(', ')} FROM json_each(?2)`, iid, JSON.stringify(rows)));
   if (!old && sheetIds.length) {
     list.push(
       stmt(c.env, 'INSERT INTO invoice_sheets (sheet_id, invoice_id) SELECT value, ?1 FROM json_each(?2)', iid, JSON.stringify(sheetIds)),

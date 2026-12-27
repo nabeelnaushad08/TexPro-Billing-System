@@ -8,10 +8,11 @@ export interface Layout { rows: Row[]; cols: Col[]; rowGroups: Group[]; colGroup
 export interface Cell { r: string; c: string; o: number; s: number | null }
 export interface Unit { key: string; label: string; pcs: number }
 
-export interface PriceRow { rg: string; cg: string; price: number | null; cost: number | null }
+/** list = the supplier's price, cost = what is really paid after the supplier's discount. Both are for one piece. */
+export interface PriceRow { rg: string; cg: string; price: number | null; list: number | null; cost: number | null }
 export interface Product {
   id: string; name: string; category: string; supplier_id: string | null; unit_key: string; layout: Layout;
-  discountable: number; track_stock: number; low_pcs: number; sort: number; active: number; prices: PriceRow[];
+  discountable: number; buy_discount_bp: number; track_stock: number; low_pcs: number; sort: number; active: number; prices: PriceRow[];
 }
 export interface Sheet { id: string; product_id: string; title: string; layout: Layout; unit_label: string; unit_pcs: number; cells: Cell[]; invoice_id?: string | null; invoice_number?: string | null }
 export type DiscountShow = 'full' | 'amount' | 'hidden';

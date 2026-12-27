@@ -4,11 +4,12 @@ import type { Layout, Product } from '../shared/types';
 import type { Perm } from '../shared/access';
 import { customerLedgers, supplierLedgers } from './ledger';
 import { today } from '../shared/calc';
+import { withCost } from './profit';
 
 export async function products(env: AppEnv): Promise<Product[]> {
   const [ps, prices] = await Promise.all([
     all(env, 'SELECT * FROM products ORDER BY active DESC, sort, name'),
-    all(env, 'SELECT product_id, row_group rg, col_group cg, price_cents price, cost_cents cost FROM prices'),
+    all(env, 'SELECT product_id, row_group rg, col_group cg, price_cents price, list_cents list, cost_cents cost FROM prices'),
   ]);
   const by = new Map<string, any[]>();
   for (const { product_id, ...p } of prices) (by.get(product_id) ?? by.set(product_id, []).get(product_id)!).push(p);
@@ -29,7 +30,7 @@ export async function bootstrap(c: Ctx) {
   ]);
   const s = Object.fromEntries(settings.map((x) => [x.key, JSON.parse(x.value)]));
   if (!can(c, 'prices.view')) for (const p of prods) p.prices = [];
-  if (!can(c, 'costs.view')) for (const p of prods) { Object.assign(p, { buy_discount_bp: 0 }); for (const x of p.prices) Object.assign(x, { cost: null, list: null }); }
+  if (!can(c, 'costs.view')) for (const p of prods) { p.buy_discount_bp = 0; for (const x of p.prices) x.cost = x.list = null; }
   if (!can(c, 'customers.money')) for (const x of customers) Object.assign(x, { opening_cents: 0 }, can(c, 'bills.edit') ? {} : TERMS);
   if (!can(c, 'suppliers.money')) for (const x of suppliers) x.opening_cents = 0;
   return { user: c.user, ...s, billTypes, counters, products: prods, customers, suppliers };
@@ -92,27 +93,25 @@ const optMoney = (v: unknown, name: string) => (v === null || v === undefined ? 
 
 export async function saveProduct(c: Ctx) {
   const b = c.body, pid = id(c.params[0]), layout = checkLayout(b.layout), name = str(b.name, 'Name', 80, true);
-  const prices = arr(b.prices, 'Prices', 4000).map((p) => ({ rg: id(p.rg), cg: id(p.cg), price: optMoney(p.price, 'Price'), cost: optMoney(p.cost, 'Cost') }))
-    .filter((p) => (p.price !== null || p.cost !== null) && layout.rowGroups.some((g) => g.id === p.rg) && layout.colGroups.some((g) => g.id === p.cg));
-  if (!can(c, 'costs.view')) {
-    // This person was not shown the costs, so what is already there stays.
-    const old = await all(c.env, 'SELECT row_group rg, col_group cg, cost_cents cost FROM prices WHERE product_id = ? AND cost_cents IS NOT NULL', pid);
-    for (const p of prices) p.cost = null;
-    for (const o of old) {
-      const p = prices.find((x) => x.rg === o.rg && x.cg === o.cg);
-      if (p) p.cost = o.cost;
-      else if (layout.rowGroups.some((g) => g.id === o.rg) && layout.colGroups.some((g) => g.id === o.cg)) prices.push({ ...o, price: null });
-    }
-  }
+  // Someone who is not shown the costs cannot change them: what is already there stays.
+  const hidden = !can(c, 'costs.view'), known = hidden ? await all(c.env, 'SELECT row_group rg, col_group cg, list_cents list FROM prices WHERE product_id = ? AND list_cents IS NOT NULL', pid) : [];
+  const buyDiscount = hidden ? (await one(c.env, 'SELECT buy_discount_bp n FROM products WHERE id = ?', pid))?.n ?? 0 : int(b.buy_discount_bp ?? 0, 'Supplier discount', 0, 10000);
+  const sent: any[] = arr(b.prices, 'Prices', 4000);
+  if (hidden) sent.push(...known.filter((o) => !sent.some((x) => x.rg === o.rg && x.cg === o.cg)).map((o) => ({ ...o, price: null })));
+  const listOf = (p: any) => (hidden ? known.find((o) => o.rg === p.rg && o.cg === p.cg)?.list ?? null : p.list === undefined ? p.cost : p.list);
+  const prices = withCost(sent.map((p) => ({ rg: id(p.rg), cg: id(p.cg), price: optMoney(p.price, 'Price'), list: optMoney(listOf(p), 'Buying price') })), buyDiscount)
+    .filter((p) => (p.price !== null || p.list !== null) && layout.rowGroups.some((g) => g.id === p.rg) && layout.colGroups.some((g) => g.id === p.cg));
+  const before = new Map((await all(c.env, 'SELECT row_group rg, col_group cg, cost_cents cost FROM prices WHERE product_id = ?', pid)).map((x) => [`${x.rg}|${x.cg}`, x.cost]));
+  const moved = prices.filter((p) => (before.get(`${p.rg}|${p.cg}`) ?? null) !== p.cost).length;
   await save(c.env, [
-    stmt(c.env, `INSERT INTO products (id, name, category, supplier_id, unit_key, layout, discountable, low_pcs, sort, active) VALUES (?,?,?,?,?,?,?,?,?,?)
+    stmt(c.env, `INSERT INTO products (id, name, category, supplier_id, unit_key, layout, discountable, low_pcs, sort, active, buy_discount_bp) VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT (id) DO UPDATE SET name = excluded.name, category = excluded.category, supplier_id = excluded.supplier_id, unit_key = excluded.unit_key,
-      layout = excluded.layout, discountable = excluded.discountable, low_pcs = excluded.low_pcs, sort = excluded.sort, active = excluded.active`,
+      layout = excluded.layout, discountable = excluded.discountable, low_pcs = excluded.low_pcs, sort = excluded.sort, active = excluded.active, buy_discount_bp = excluded.buy_discount_bp`,
       pid, name, str(b.category, 'Category', 60), optId(b.supplier_id, 'Supplier'), id(b.unit_key, 'Unit'), JSON.stringify(layout), flag(b.discountable),
-      int(b.low_pcs, 'Low stock level'), int(b.sort, 'Position'), flag(b.active)),
+      int(b.low_pcs, 'Low stock level'), int(b.sort, 'Position'), flag(b.active), buyDiscount),
     stmt(c.env, 'DELETE FROM prices WHERE product_id = ?', pid),
-    stmt(c.env, `INSERT INTO prices SELECT ?1, json_extract(value,'$.rg'), json_extract(value,'$.cg'), json_extract(value,'$.price'), json_extract(value,'$.cost') FROM json_each(?2)`, pid, JSON.stringify(prices)),
-    audit(c, 'Saved product', name, pid),
+    stmt(c.env, `INSERT INTO prices (product_id, row_group, col_group, price_cents, list_cents, cost_cents) SELECT ?1, json_extract(value,'$.rg'), json_extract(value,'$.cg'), json_extract(value,'$.price'), json_extract(value,'$.list'), json_extract(value,'$.cost') FROM json_each(?2)`, pid, JSON.stringify(prices)),
+    audit(c, 'Saved product', name + (moved ? `, ${moved} buying ${moved === 1 ? 'cost' : 'costs'} changed` : ''), pid),
   ]);
   return { ok: true };
 }
