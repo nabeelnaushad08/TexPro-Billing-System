@@ -24,6 +24,11 @@ Rules worth keeping:
 - A sale whose cost is not known is left out of the profit and reported as missing, never counted as profit.
 - Bills and payments are cancelled, never deleted. Before a bill is changed, a full copy goes to `invoice_versions`.
 - A bill made from an order changes the order's boxes with it, and stock moves by the difference, so all three always agree.
+- Stock is the sum of `stock_moves`, which is only ever added to. A cancelled bill, a correction or a count is another move, with its reason.
+- A bill or supplier order can take back only what it moved itself (`correction` in `src/stock.ts`). An item is in the count from its first count on.
+- A line written straight on a bill says its sizes in `invoice_lines.boxes`. Without them the line is listed on the Stock page until someone chooses them or counts again.
+- Every box in every count is kept in `stock_counts`, also when nothing was different. A count is refused if stock moved while counting.
+- Goods returned are in `return_items`, with the cost of the original bill when it is known. Damaged goods do not go back into stock.
 - Balances are worked out from the bills and payments each time, not stored.
 
 ## Run locally
@@ -44,6 +49,8 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
 
     npm test                          the arithmetic
     npm run test:api                  the server rules, on a throwaway database
+    npm run test:stock                everything that can throw the stock off
+    npm run test:stock-ui             the stock screens, in the installed Chrome
     npm run test:ui                   the real screens, in the installed Chrome
     npm run test:roles                one login of each kind, and what each may open
     npm run deploy                    checks, builds, updates the live database and goes live

@@ -5,6 +5,7 @@ import * as cat from './catalog';
 import * as ord from './orders';
 import * as inv from './invoices';
 import * as mon from './money';
+import * as stk from './stock';
 import * as profit from './profit';
 import * as push from './push';
 import { dashboard } from './dashboard';
@@ -33,8 +34,10 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', `orders/${ID}`, ['orders.view', 'buying.view'], ord.getOrder],
   ['PUT', `orders/${ID}`, ['orders.edit', 'orders.check', 'buying.edit'], ord.saveOrder],
   ['POST', `orders/${ID}/status`, ['orders.cancel', 'deliveries.assign', 'buying.edit'], ord.setOrderStatus],
-  ['GET', 'stock', 'stock.view', ord.stock],
-  ['POST', `stock/${ID}/count`, 'stock.count', ord.countStock],
+  ['GET', 'stock', 'stock.view', stk.stock],
+  ['GET', 'stock/open', 'stock.view', stk.openStock],
+  ['GET', `stock/${ID}/history`, 'stock.view', stk.stockHistory],
+  ['POST', `stock/${ID}/count`, 'stock.count', stk.countStock],
   ['GET', 'invoices', 'bills.view', inv.listInvoices],
   ['GET', `invoices/${ID}`, 'bills.view', inv.getInvoice],
   ['PUT', `invoices/${ID}`, 'bills.edit', inv.saveInvoice],
@@ -42,6 +45,8 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', `invoices/${ID}/void`, 'bills.cancel', inv.voidInvoice],
   ['GET', 'payments', ['payments.view', 'suppliers.money'], mon.listPayments],
   ['PUT', `payments/${ID}`, ['payments.edit', 'suppliers.money'], mon.savePayment],
+  ['GET', `payments/${ID}/goods`, ['payments.view', 'suppliers.money'], stk.getGoods],
+  ['POST', `payments/${ID}/goods`, ['payments.edit', 'suppliers.money'], stk.saveGoods],
   ['POST', `payments/${ID}/void`, 'payments.remove', mon.voidPayment],
   ['POST', `payments/${ID}/cheque`, ['payments.edit', 'suppliers.money'], mon.chequeStatus],
   ['PUT', `supplier-bills/${ID}`, 'suppliers.money', mon.saveSupplierBill],

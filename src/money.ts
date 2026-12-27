@@ -2,6 +2,7 @@
 import { type AppEnv, type Ctx, HttpError, all, audit, bump, can, date, id, int, need, nextNumber, one, oneOf, optId, save, stmt, str } from './lib';
 import { addDays, daysBetween, formatMoney, niceDate, today } from '../shared/calc';
 import { customerLedgers, supplierLedgers } from './ledger';
+import { lowStock, returnedGoods, undoMoves } from './stock';
 import type { Alert, User } from '../shared/types';
 
 /** ?method=cheque gives every cheque ever, so an old one never drops off the list. */
@@ -19,11 +20,15 @@ export async function savePayment(c: Ctx) {
   const inv = dir === 'in' ? optId(b.invoice_id, 'Bill') : null, amount = int(b.amount_cents, 'Amount', 1);
   if (inv && !(await one(c.env, 'SELECT 1 FROM invoices WHERE id = ? AND customer_id = ? AND void = 0', inv, customer))) throw new HttpError(400, 'That bill does not belong to this customer');
   const key = dir === 'in' ? 'receipt' : 'voucher';
+  // Goods returned say what came back, so the stock can follow. Without it the return is listed on the Stock page until someone says.
+  const goods = method !== 'return' ? null : b.no_goods === true ? 'none' : b.items ? 'items' : null;
+  const back = goods === 'items' ? await returnedGoods(c, pid, dir, inv, amount, b.items) : [];
   await save(c.env, [
-    stmt(c.env, `INSERT INTO payments (id, number, direction, customer_id, supplier_id, invoice_id, date, method, amount_cents, cheque_no, bank, cheque_date, cheque_status, status_date, notes, created_by)
-      VALUES (?, ${nextNumber}, ?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, pid, key, dir, customer, supplier, inv, date(b.date, 'Date'), method, amount,
+    stmt(c.env, `INSERT INTO payments (id, number, direction, customer_id, supplier_id, invoice_id, date, method, amount_cents, cheque_no, bank, cheque_date, cheque_status, status_date, notes, created_by, goods)
+      VALUES (?, ${nextNumber}, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, pid, key, dir, customer, supplier, inv, date(b.date, 'Date'), method, amount,
       cheque ? str(b.cheque_no, 'Cheque number', 40, true) : null, cheque || method === 'bank' ? str(b.bank, 'Bank', 80) : null, cheque ? date(b.cheque_date, 'Cheque date') : null,
-      cheque ? 'in_hand' : null, cheque ? date(b.date, 'Date') : null, str(b.notes, 'Notes', 500), c.user.id),
+      cheque ? 'in_hand' : null, cheque ? date(b.date, 'Date') : null, str(b.notes, 'Notes', 500), c.user.id, goods),
+    ...back,
     bump(c.env, key),
     audit(c, dir === 'in' ? 'Received payment' : 'Paid supplier', formatMoney(amount) + (cheque ? `, cheque ${b.cheque_no} dated ${niceDate(b.cheque_date as string)}` : ''), pid),
   ]);
@@ -33,7 +38,7 @@ export async function voidPayment(c: Ctx) {
   const pid = id(c.params[0]);
   const p = await one(c.env, 'SELECT number, amount_cents, cheque_no FROM payments WHERE id = ?', pid);
   if (!p) throw new HttpError(404, 'Payment not found');
-  await save(c.env, [stmt(c.env, 'UPDATE payments SET void = 1 WHERE id = ?', pid), audit(c, 'Removed payment', [`${p.number}, ${formatMoney(p.amount_cents)}`, p.cheque_no && `cheque ${p.cheque_no}`, str(c.body.reason, 'Reason', 300)].filter(Boolean).join(', '), pid)]);
+  await save(c.env, [stmt(c.env, 'UPDATE payments SET void = 1 WHERE id = ?', pid), undoMoves(c, pid, 'Return removed'), audit(c, 'Removed payment', [`${p.number}, ${formatMoney(p.amount_cents)}`, p.cheque_no && `cheque ${p.cheque_no}`, str(c.body.reason, 'Reason', 300)].filter(Boolean).join(', '), pid)]);
   return { ok: true };
 }
 const CHEQUE: Record<string, string> = { in_hand: 'in hand', deposited: 'banked', cleared: 'passed', bounced: 'returned' };
@@ -95,8 +100,7 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
       WHERE o.kind = 'customer' AND o.status IN ('open','checked','billed') AND (o.due_date <= ? OR o.date <= ?) ORDER BY coalesce(o.due_date, o.date)`, addDays(now, 1), addDays(now, -2)),
     all(env, 'SELECT id, name FROM customers'),
     customerLedgers(env),
-    all(env, `SELECT p.id, p.name, count(*) n FROM (SELECT product_id, sum(pcs) pcs FROM stock_moves GROUP BY product_id, row_id, col_id) m
-      JOIN products p ON p.id = m.product_id WHERE p.active = 1 AND p.low_pcs > 0 AND m.pcs <= p.low_pcs GROUP BY p.id`),
+    lowStock(env),
   ]);
   const out: Alert[] = cheques.map((q) => ({
     need: [q.direction === 'in' ? 'payments.view' : 'suppliers.money'], kind: q.direction === 'in' ? 'cheque' : 'cheque_out', level: q.cheque_date <= now ? 'now' : 'soon', amount: q.amount_cents, link: '/cheques',
@@ -114,7 +118,12 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     const late = l.bills.filter((b) => b.due_date && b.due_date < now && l.paid.get(b.id)! < b.total);
     if (late.length) out.push({ need: ['customers.money'], kind: 'overdue', level: 'soon', link: `/customers/${cid}`, amount: late.reduce((a, b) => a + b.total - l.paid.get(b.id)!, 0), text: `Collect from ${name.get(cid)}`, detail: `${late.length} ${late.length === 1 ? 'bill' : 'bills'} past the due date` });
   }
-  for (const p of low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${p.n} ${p.n === 1 ? 'size' : 'sizes'} at or under the low level` });
+  const sizes = (n: number) => `${n} ${n === 1 ? 'size' : 'sizes'}`;
+  for (const p of low) {
+    // The low level is the owner's choice for each item. Without one there is nothing to remind about.
+    if (p.low_pcs > 0 && p.low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${sizes(p.low)} at or under the low level${p.empty ? `, ${p.empty} of them finished` : ''}` });
+    if (p.wrong) out.push({ need: ['stock.count'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `Count ${p.name} again`, detail: `${sizes(p.wrong)} sold more than the system had` });
+  }
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'now' ? -1 : 1));
 }
 

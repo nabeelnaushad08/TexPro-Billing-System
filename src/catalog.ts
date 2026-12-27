@@ -108,6 +108,12 @@ export async function saveProduct(c: Ctx) {
     .filter((p) => (p.price !== null || p.list !== null) && layout.rowGroups.some((g) => g.id === p.rg) && layout.colGroups.some((g) => g.id === p.cg));
   const before = new Map((await all(c.env, 'SELECT row_group rg, col_group cg, cost_cents cost FROM prices WHERE product_id = ?', pid)).map((x) => [`${x.rg}|${x.cg}`, x.cost]));
   const moved = prices.filter((p) => (before.get(`${p.rg}|${p.cg}`) ?? null) !== p.cost).length;
+  // A size that still has stock cannot be taken off the sheet, or those pieces would drop out of sight.
+  const left = (await all(c.env, 'SELECT row_id r, col_id c FROM stock_moves WHERE product_id = ? GROUP BY 1,2 HAVING sum(pcs) <> 0', pid)).filter((x) => !layout.rows.some((r) => r.id === x.r) || !layout.cols.some((k) => k.id === x.c));
+  if (left.length) {
+    const was: Layout = JSON.parse((await one(c.env, 'SELECT layout FROM products WHERE id = ?', pid)).layout), gone = left.filter((x) => was.rows.some((r) => r.id === x.r) && was.cols.some((k) => k.id === x.c));
+    if (gone.length) throw new HttpError(409, `${was.rows.find((r) => r.id === gone[0].r)!.label} ${was.cols.find((k) => k.id === gone[0].c)!.label} still has stock. Count it as 0 on the Stock page before taking it off the sheet.`);
+  }
   await save(c.env, [
     stmt(c.env, `INSERT INTO products (id, name, category, supplier_id, unit_key, layout, discountable, low_pcs, sort, active, buy_discount_bp) VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT (id) DO UPDATE SET name = excluded.name, category = excluded.category, supplier_id = excluded.supplier_id, unit_key = excluded.unit_key,
@@ -226,7 +232,7 @@ export async function activity(c: Ctx) {
 }
 export async function backup(c: Ctx) {
   const tables = ['settings', 'counters', 'bill_types', 'suppliers', 'customers', 'products', 'prices', 'customer_prices', 'orders', 'order_sheets', 'order_cells',
-    'invoices', 'invoice_lines', 'invoice_sheets', 'invoice_versions', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'audit'];
+    'invoices', 'invoice_lines', 'invoice_sheets', 'invoice_versions', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'stock_counts', 'return_items', 'audit'];
   const res = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''}`)));
   await audit(c, 'Downloaded a backup', '').run();
   return { made: new Date().toISOString(), tables: Object.fromEntries(tables.map((t, i) => [t, res[i].results])) };

@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { formatMoney, formatQty } from '../../shared/calc';
-import type { Cell, Col, Group, Layout, Product, Row } from '../../shared/types';
-import { newId, post, put } from '../api';
+import { formatMoney } from '../../shared/calc';
+import type { Col, Group, Layout, Product, Row } from '../../shared/types';
+import { newId, put } from '../api';
 import { blankSheetDoc } from '../docs';
 import { Share } from '../Share';
 import { SheetGrid, SheetSummary } from '../SheetGrid';
-import { A, Loading, nav, unsaved, useLoad, useStore, useUnsaved } from '../store';
+import { A, nav, unsaved, useStore, useUnsaved } from '../store';
 import { Badge, Check, Do, F, Icon, isBad, MoneyIn, PercentIn, QtyIn, Tabs, Text } from '../ui';
 import { Margins } from './Profit';
 
@@ -71,19 +71,4 @@ export function ProductPage({ id, copy }: { id: string; copy: string | null }) {
     {!isNew && !dirty && <section className="panel"><h2>Empty sheet for writing by hand</h2>{each ? <Share kind="sheet" doc={() => blankSheetDoc(p, unit.label)} message={`${p.name} order sheet`} /> : <button className="btn" onClick={() => setEach(true)}>Print or send an empty sheet</button>}</section>}
     {(dirty || isNew) && <div className="bar"><span className="grow muted">Old orders and bills keep the prices and costs they were made with.</span><Do className="btn main-btn" act={async () => { if (isBad(p.low_pcs, p.buy_discount_bp, ...p.prices.flatMap((x) => [x.price, x.list]))) throw new Error('Correct the box marked red'); await put('products/' + p.id, p); unsaved.on = false; setDirty(false); await reload(); toast('Product saved'); if (isNew) nav('/products/' + p.id, true); }}>Save product</Do></div>}
   </>;
-}
-
-export function Stock({ start }: { start: string | null }) {
-  const { boot, reload, can } = useStore(), l = useLoad<{ product_id: string; r: string; c: string; pcs: number }[]>('stock'), prods = boot.products.filter((p) => p.active), [at, setAt] = useState(start ?? prods[0]?.id), [count, setCount] = useState<Cell[] | null>(null), p = prods.find((x) => x.id === at);
-  useUnsaved(!!count?.length);
-  if (!p) return <div className="empty">Add a product first</div>;
-  const u = boot.units.find((x) => x.key === p.unit_key) ?? boot.units[0], price = (r: string, c: string) => { const a = p.layout.rows.find((x) => x.id === r), b = p.layout.cols.find((x) => x.id === c); return p.prices.find((x) => x.rg === a?.group && x.cg === b?.group)?.price ?? 0; };
-  return <><div className="head"><h1 className="grow">Stock</h1></div><div className="chips" style={{ marginBottom: 16 }}>{prods.map((x) => <button key={x.id} className={'chip' + (x.id === at ? ' on' : '')} onClick={() => { if (count?.length && !confirm('Leave this count without saving?')) return; setCount(null); setAt(x.id); }}>{x.name}</button>)}</div>
-    <Loading of={l}>{() => { const mine = l.data!.filter((x) => x.product_id === p.id && x.pcs !== 0 && p.layout.rows.some((r) => r.id === x.r) && p.layout.cols.some((c) => c.id === x.c)), total = mine.reduce((a, x) => a + x.pcs, 0); return <section className="panel stack">
-      {!p.track_stock && !count && <p className="note blue">Stock is not counted for {p.name} yet. Count it once, and from then on bills take stock out and received goods add to it.</p>}
-      {count ? <><p>Type what is on the shelf now, in {u.label}. Boxes you leave empty stay as they are. Type 0 if there is none.</p><SheetGrid key="c" title={p.name} layout={p.layout} cells={count} unit={u.pcs} mode="count" set={setCount} hint={(r, c) => { const n = mine.find((x) => x.r === r && x.c === c)?.pcs; return n ? { text: `was ${formatQty(n, u.pcs)}`, bad: false } : null; }} />
-        <div className="row"><Do className="btn main-btn" done="Stock count saved" disabled={!count.length} act={async () => { if (isBad(...count.map((c) => c.s))) throw new Error('Correct the box marked red'); await post(`stock/${p.id}/count`, { cells: count.filter((c) => c.s !== null).map((c) => ({ r: c.r, c: c.c, pcs: c.s })) }); setCount(null); await reload(); await l.reload(); }}>Save count</Do><button className="btn" onClick={() => setCount(null)}>Stop counting</button></div></>
-        : <>{!!p.track_stock && <><SheetGrid title={p.name} layout={p.layout} cells={mine.map((x) => ({ r: x.r, c: x.c, o: x.pcs, s: x.pcs < 0 || (p.low_pcs > 0 && x.pcs <= p.low_pcs) ? x.pcs : null }))} unit={u.pcs} mode="view" hint={(r, c) => { const n = mine.find((x) => x.r === r && x.c === c)?.pcs ?? 0; return n < 0 ? { text: 'count again', bad: true } : p.low_pcs > 0 && n <= p.low_pcs ? { text: 'low', bad: true } : null; }} />
-          <p><b>{formatQty(total, u.pcs)} {u.label}</b> in stock{can('prices.view') && <>, worth Rs {formatMoney(mine.reduce((a, x) => a + Math.max(0, x.pcs) * price(x.r, x.c), 0))} at standard prices</>}.</p></>}{can('stock.count') && <div><button className="btn main-btn" onClick={() => setCount([])}>Count {p.name}</button></div>}</>}
-    </section>; }}</Loading></>;
 }

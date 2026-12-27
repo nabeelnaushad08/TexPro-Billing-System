@@ -18,6 +18,8 @@
     "test": "vitest run",
     "test:api": "npm run build && node test/run.mjs api",
     "test:ui": "npm run build && node test/run.mjs ui",
+    "test:stock": "npm run build && node test/run.mjs stock",
+    "test:stock-ui": "npm run build && node test/run.mjs stock-ui",
     "test:roles": "npm run build && node test/run.mjs roles"
   },
   "devDependencies": {

@@ -12,7 +12,8 @@ import { OrderList, OrderPage } from './pages/Orders';
 import { BillEdit, BillList, BillPage } from './pages/Bills';
 import { CustomerList, CustomerPage, SupplierList, SupplierPage } from './pages/Parties';
 import { Cheques, Expenses, Payments } from './pages/Money';
-import { ProductList, ProductPage, Stock } from './pages/Products';
+import { ProductList, ProductPage } from './pages/Products';
+import { Stock } from './pages/Stock';
 import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
 

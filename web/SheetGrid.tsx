@@ -25,8 +25,10 @@ function move(e: KeyboardEvent<HTMLInputElement>) {
 interface Props {
   title: string; layout: Layout; cells: Cell[]; unit: number; mode: Mode; set?: (cells: Cell[]) => void; setLayout?: (l: Layout) => void;
   hint?: (r: string, c: string) => { text: string; bad: boolean } | null;
+  /** Only for looking: what happens when a box is pressed, and an extra class for its colour. */
+  onBox?: (r: string, c: string) => void; tone?: (r: string, c: string) => string;
 }
-export function SheetGrid({ title, layout: l, cells, unit, mode, set, setLayout, hint }: Props) {
+export function SheetGrid({ title, layout: l, cells, unit, mode, set, setLayout, hint, onBox, tone }: Props) {
   const colClass = (i: number) => (l.cols[i - 1]?.group !== l.cols[i].group ? ' gl' : '') + (l.cols[i + 1]?.group !== l.cols[i].group ? ' gr' : '');
   const gap = (i: number) => i > 0 && l.cols[i - 1].group !== l.cols[i].group;
   return <div className="sheetwrap"><table className="sheet">
@@ -39,13 +41,14 @@ export function SheetGrid({ title, layout: l, cells, unit, mode, set, setLayout,
           const x = cellOf(cells, r.id, c.id), name = `${title} ${r.label || 'other'} ${c.label}`, nav = { 'data-r': ri, 'data-c': ci, onKeyDown: move };
           const state = mode === 'check' || mode === 'view' ? (x && x.s !== null && !Number.isNaN(x.s) ? (x.s < x.o ? ' short' : ' ok') : '') : '';
           const h = hint?.(r.id, c.id);
-          return <Fragment key={c.id}>{gap(ci) && <td className="gap" />}<td className={'bx' + colClass(ci) + state}>
+          return <Fragment key={c.id}>{gap(ci) && <td className="gap" />}<td className={'bx' + colClass(ci) + state + (tone?.(r.id, c.id) ?? '')}>
             {(mode === 'order' || mode === 'count') && <QtyIn className="cell" unit={unit} aria-label={name} v={x ? (mode === 'count' ? x.s : x.o === 0 ? null : x.o) : null} set={(v) => set!(setCell(cells, r.id, c.id, mode === 'count' ? { s: v } : { o: v ?? 0, s: null }))} {...nav} />}
             {mode === 'check' && <div className="chk">
               {x?.o ? <button type="button" tabIndex={-1} title="Tap when all of these are found" aria-label={`${name}: all ${formatQty(x.o, unit)} found`} onClick={() => set!(setCell(cells, r.id, c.id, { s: x.s === x.o ? null : x.o }))}>{x.s === x.o ? '✓ ' : ''}{formatQty(x.o, unit)}</button> : <span />}
               <QtyIn className="cell" unit={unit} aria-label={`${name} found`} placeholder={x?.o ? '?' : ''} v={x?.s ?? null} set={(v) => set!(setCell(cells, r.id, c.id, { s: v }))} {...nav} />
             </div>}
-            {mode === 'view' && x && <div className="v"><span>{x.s !== null && x.s !== x.o && x.o > 0 && <s>{formatQty(x.o, unit)}</s>}{formatQty(found(x), unit)}</span></div>}
+            {onBox && <button type="button" className="v press" aria-label={`${name}: ${x ? formatQty(found(x), unit) : 'not counted'}`} onClick={() => onBox(r.id, c.id)}>{x && formatQty(found(x), unit)}</button>}
+            {mode === 'view' && !onBox && x && <div className="v"><span>{x.s !== null && x.s !== x.o && x.o > 0 && <s>{formatQty(x.o, unit)}</s>}{formatQty(found(x), unit)}</span></div>}
             {h && <span className={'hintb' + (h.bad ? ' bad' : '')}>{h.text}</span>}
           </td></Fragment>;
         })}

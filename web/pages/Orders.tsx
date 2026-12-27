@@ -91,6 +91,11 @@ function Editor({ start, isNew, replace }: { start: Order; isNew?: boolean; repl
     localStorage.setItem(DRAFT + 'customer', JSON.stringify({ ...o, id: newId(), number: '', date: today(), due_date: null, status: 'open', version: 0, notes: `Balance of ${o.number}`, sheets }));
     nav('/orders/new');
   };
+  const stillToCome = () => {
+    const sheets = o.sheets.map((s) => ({ ...s, id: newId(), cells: s.cells.filter((c) => c.s !== null && c.s < c.o).map((c) => ({ r: c.r, c: c.c, o: c.o - c.s!, s: null })) })).filter((s) => s.cells.length);
+    localStorage.setItem(DRAFT + 'supplier', JSON.stringify({ ...o, id: newId(), number: '', date: today(), due_date: null, status: 'open', version: 0, notes: `Balance of ${o.number}`, sheets }));
+    nav('/buying/new');
+  };
   const toBill = o.sheets.filter((s) => !s.invoice_id && s.cells.some((c) => found(c) > 0)), pick = toBill.filter((s) => !skip.includes(s.id));
   const goBill = (r: Order) => nav(`/bills/new?order=${r.id}&sheets=${pick.map((s) => s.id).join(',')}`);
   const unchecked = o.sheets.reduce((a, s) => a + s.cells.filter((c) => c.o > 0 && c.s === null).length, 0);
@@ -140,6 +145,8 @@ function Editor({ start, isNew, replace }: { start: Order; isNew?: boolean; repl
     </section>}
 
     {missing.length > 0 && !buy && <section className="panel"><h2>Not available</h2><p>{missing.map(({ s, c }) => `${s.title} ${s.layout.rows.find((r) => r.id === c.r)?.label} ${s.layout.cols.find((r) => r.id === c.c)?.label}: ${formatQty(c.o - c.s!, s.unit_pcs)} ${s.unit_label}`).join('; ')}</p>{!dirty && may.edit && <p style={{ marginTop: 10 }}><button className="btn sm" onClick={backorder}>Make a new order for these</button></p>}</section>}
+    {missing.length > 0 && buy && o.status === 'received' && <section className="panel"><h2>Did not arrive</h2><p>{missing.map(({ s, c }) => `${s.title} ${s.layout.rows.find((r) => r.id === c.r)?.label} ${s.layout.cols.find((r) => r.id === c.c)?.label}: ${formatQty(c.o - c.s!, s.unit_pcs)} ${s.unit_label}`).join('; ')}. Only what really came was added to the stock.</p>{!dirty && may.edit && <p style={{ marginTop: 10 }}><button className="btn sm" onClick={stillToCome}>Make a new buying order for these</button></p>}</section>}
+    {!!sheet && !!product?.track_stock && !closed && sheet.cells.some((c) => (c.o > 0 || !!c.s) && sheet.layout.rows.find((r) => r.id === c.r)?.blank) && <p className="note" style={{ marginBottom: 16 }}>The row you wrote in by hand is not in the stock count. To count it, add it as a row on the {sheet.title} sheet in Products.</p>}
     {!isNew && !dirty && party && <section className="panel"><h2>{buy ? 'Send this order sheet' : 'Print or send this order sheet'}</h2><Share kind="sheet" doc={() => orderDoc(o, boot.company, party)} phone={party.whatsapp || party.phone} email={party.email} message={buy ? `Order ${o.number} from ${boot.company.name}, ${total}.` : `Your order ${o.number} with ${boot.company.name}, ${total}.`} />
       {buy && may.edit && o.status === 'open' && <p style={{ marginTop: 12 }}><Do act={() => step('sent')}>I have sent it</Do></p>}</section>}
     {!buy && !dirty && !isNew && toBill.length > 1 && o.status === 'checked' && can('bills.edit') && <section className="panel"><h2>Sheets to put on this bill</h2><p className="muted" style={{ marginBottom: 6 }}>Untick a sheet to bill it separately.</p>{toBill.map((s) => <Check key={s.id} on={!skip.includes(s.id)} set={(v) => setSkip(v ? skip.filter((x) => x !== s.id) : [...skip, s.id])}>{s.title}</Check>)}</section>}
