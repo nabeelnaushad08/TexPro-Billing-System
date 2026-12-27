@@ -1,7 +1,7 @@
 import type { User } from '../shared/types';
 import { isDate } from '../shared/calc';
 
-export type AppEnv = Env & { SETUP_CODE?: string };
+export type AppEnv = Env & { SETUP_CODE?: string; CAMPAIGN_KEY?: string; TEST_SMTP?: string; TEST_GRAPH?: string };
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }

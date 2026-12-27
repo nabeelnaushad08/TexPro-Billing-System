@@ -5,6 +5,11 @@ import * as ord from './orders';
 import * as inv from './invoices';
 import * as mon from './money';
 import * as push from './push';
+import * as camp from './campaigns';
+import { tick } from './sending';
+import { publicPage } from './page';
+import { hook } from './whatsapp';
+import { type WaBox, unlock } from './vault';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
 const routes: [string, RegExp, Handler][] = ([
@@ -42,7 +47,25 @@ const routes: [string, RegExp, Handler][] = ([
   ['GET', 'expenses', mon.listExpenses],
   ['PUT', `expenses/${ID}`, mon.saveExpense],
   ['POST', `expenses/${ID}/void`, (c) => mon.voidRow(c, 'expenses')],
-  ['GET', 'alerts', (c) => mon.alerts(c.env)],
+  ['GET', 'campaigns', camp.overview],
+  ['POST', 'campaigns/audience', camp.who],
+  ['GET', `campaigns/${ID}`, camp.detail],
+  ['PUT', `campaigns/${ID}`, camp.saveCampaign],
+  ['POST', `campaigns/${ID}/stop`, camp.stopCampaign],
+  ['POST', `campaigns/${ID}/hand`, camp.byHand],
+  ['POST', `campaigns/${ID}/test`, camp.testMail],
+  ['POST', `campaign-sends/${ID}`, camp.handSent],
+  ['POST', 'campaign-media', camp.addMedia],
+  ['GET', `contact-lists/${ID}`, camp.getList],
+  ['PUT', `contact-lists/${ID}`, camp.saveList],
+  ['POST', `contact-lists/${ID}/delete`, camp.deleteList],
+  ['POST', `contacts/${ID}/delete`, camp.deleteContact],
+  ['POST', 'opt-outs', camp.optOut],
+  ['PUT', 'connections/mail', camp.connectMail],
+  ['PUT', 'connections/whatsapp', camp.connectWhatsapp],
+  ['POST', `connections/${ID}/off`, camp.disconnect],
+  // Campaigns are for the owner only, so staff are not reminded about them.
+  ['GET', 'alerts', async (c) => (await mon.alerts(c.env)).filter((a) => a.kind !== 'campaign' || c.user.role === 'owner')],
   ['GET', 'dashboard', mon.dashboard],
   ['GET', 'reports', mon.report],
   ['GET', 'search', cat.search],
@@ -86,6 +109,13 @@ async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
+    try {
+      if (/^\/[cm]\//.test(url.pathname)) return await publicPage(env, request, url);
+      if (url.pathname === '/hook/whatsapp') return await hook(env, request, url, () => unlock<WaBox>(env, '_wa'));
+    } catch (e) {
+      console.error('Request failed', url.pathname.slice(0, 3), e);
+      return new Response('Something went wrong. Please try again.', { status: 500 });
+    }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     let res: Response;
     try {
@@ -100,7 +130,7 @@ export default {
     res.headers.set('x-content-type-options', 'nosniff');
     return res;
   },
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(push.morning(env));
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(event.cron === '* * * * *' ? tick(env) : push.morning(env));
   },
 } satisfies ExportedHandler<AppEnv>;

@@ -188,7 +188,8 @@ export async function activity(c: Ctx) {
 export async function backup(c: Ctx) {
   ownerOnly(c);
   const tables = ['settings', 'counters', 'bill_types', 'suppliers', 'customers', 'products', 'prices', 'customer_prices', 'orders', 'order_sheets', 'order_cells',
-    'invoices', 'invoice_lines', 'invoice_sheets', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'audit'];
+    'invoices', 'invoice_lines', 'invoice_sheets', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'audit',
+    'contact_lists', 'contacts', 'opt_outs', 'campaigns', 'campaign_runs', 'campaign_sends'];
   const res = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''}`)));
   await audit(c, 'Downloaded a backup', '').run();
   return { made: new Date().toISOString(), tables: Object.fromEntries(tables.map((t, i) => [t, res[i].results])) };
