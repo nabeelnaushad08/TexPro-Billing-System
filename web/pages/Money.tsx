@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { daysBetween, formatMoney, niceDate, today } from '../../shared/calc';
 import type { ChequeStatus, Payment } from '../../shared/types';
+import type { Perm } from '../../shared/access';
 import { newId, post, put } from '../api';
 import { methodName, receiptDoc } from '../docs';
 import { Share, useCopies } from '../Share';
@@ -32,16 +33,21 @@ export const ChequeBadge = ({ p }: { p: Payment }) => (p.cheque_status ? <Badge 
 
 /** The next thing that can happen to a cheque. */
 export function ChequeActions({ p, done }: { p: Payment; done: () => void }) {
+  const { can } = useStore();
+  if (!can(p.direction === 'in' ? 'payments.edit' : 'suppliers.money')) return null;
   if (p.void || !p.cheque_status) return null;
   const go = (status: ChequeStatus, l: string, ask?: string) => <Do key={status} className="btn sm" ask={ask} act={async () => { await post(`payments/${p.id}/cheque`, { status }); done(); }}>{l}</Do>;
   const back = `Mark cheque ${p.cheque_no} as returned? Rs ${formatMoney(p.amount_cents)} goes back on the balance.`;
   return <div className="row" style={{ gap: 6 }}>{p.cheque_status === 'in_hand' ? [p.direction === 'in' ? go('deposited', 'Banked it') : go('cleared', 'Passed'), ...(p.direction === 'out' ? [go('bounced', 'Returned', back)] : [])] : p.cheque_status === 'deposited' ? [go('cleared', 'Passed'), go('bounced', 'Returned', back), go('in_hand', 'Undo')] : [go(p.direction === 'in' ? 'deposited' : 'in_hand', p.cheque_status === 'bounced' && p.direction === 'in' ? 'Bank it again' : 'Undo')]}</div>;
 }
 
+/** Money from customers and money to suppliers are allowed separately. */
+const sides = (can: (...p: Perm[]) => boolean, a: string, b: string): ['in' | 'out', string][] => [...(can('payments.view') ? [['in', a] as ['in', string]] : []), ...(can('suppliers.money') ? [['out', b] as ['out', string]] : [])];
+
 export function Cheques() {
-  const l = useLoad<Payment[]>('payments?method=cheque'), [tab, setTab] = useState<'in' | 'out' | 'all'>('in'), now = today();
+  const l = useLoad<Payment[]>('payments?method=cheque'), { can } = useStore(), [tab, setTab] = useState<'in' | 'out' | 'all'>(can('payments.view') ? 'in' : 'out'), now = today();
   return <>
-    <div className="head"><h1 className="grow">Cheques</h1></div><Tabs v={tab} set={setTab} opts={[['in', 'From customers'], ['out', 'Given to suppliers'], ['all', 'All cheques']]} />
+    <div className="head"><h1 className="grow">Cheques</h1></div><Tabs v={tab} set={setTab} opts={[...sides(can, 'From customers', 'Given to suppliers'), ['all', 'All cheques']]} />
     <Loading of={l}>{() => {
       if (tab === 'all') return <ChequeBook rows={l.data!} />;
       const all = l.data!.filter((p) => p.method === 'cheque' && !p.void && p.direction === tab).sort((a, b) => a.cheque_date!.localeCompare(b.cheque_date!)), hand = all.filter((p) => p.cheque_status === 'in_hand');
@@ -76,23 +82,23 @@ export function PaymentView({ p, close }: { p: Payment; close: () => void }) {
 export const History = ({ rows, more }: { rows: any[]; more?: (x: any) => ReactNode }) => <div className="stack small">{rows.map((x) => <div key={x.id}>{x.action} <span className="muted">{x.detail && `${x.detail}, `}{x.user_name}, {new Date(x.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span>{more?.(x)}</div>)}</div>;
 
 export function PaymentTable({ rows, done, party = true }: { rows: Payment[]; done: () => void; party?: boolean }) {
-  const { owner } = useStore(), [see, setSee] = useState<Payment | null>(null);
-  return <><table className="table cards"><thead><tr><th>No</th>{party && <th>Name</th>}<th>Date</th><th>How</th><th className="num">Amount</th><th /></tr></thead><tbody>{rows.map((p) => <tr key={p.id} className={p.void ? 'off' : ''}><td><button className="link" onClick={() => setSee(p)}>{p.number}</button></td>{party && <td className="strong">{p.party_name}</td>}<td className="nowrap">{niceDate(p.date)}</td><td>{methodName(p.method)} {p.cheque_no} <ChequeBadge p={p} />{p.invoice_number && <span className="muted small"> for {p.invoice_number}</span>}</td><td className="num strong">{formatMoney(p.amount_cents)}</td><td className="num">{!p.void && owner && <Do className="btn sm danger" ask={`Remove payment ${p.number} of Rs ${formatMoney(p.amount_cents)}? The balance goes up again.`} act={async () => { await post(`payments/${p.id}/void`, {}); done(); }}>Remove</Do>}</td></tr>)}</tbody></table>
+  const { can } = useStore(), [see, setSee] = useState<Payment | null>(null);
+  return <><table className="table cards"><thead><tr><th>No</th>{party && <th>Name</th>}<th>Date</th><th>How</th><th className="num">Amount</th><th /></tr></thead><tbody>{rows.map((p) => <tr key={p.id} className={p.void ? 'off' : ''}><td><button className="link" onClick={() => setSee(p)}>{p.number}</button></td>{party && <td className="strong">{p.party_name}</td>}<td className="nowrap">{niceDate(p.date)}</td><td>{methodName(p.method)} {p.cheque_no} <ChequeBadge p={p} />{p.invoice_number && <span className="muted small"> for {p.invoice_number}</span>}</td><td className="num strong">{formatMoney(p.amount_cents)}</td><td className="num">{!p.void && can('payments.remove') && <Do className="btn sm danger" ask={`Remove payment ${p.number} of Rs ${formatMoney(p.amount_cents)}? The balance goes up again.`} act={async () => { await post(`payments/${p.id}/void`, {}); done(); }}>Remove</Do>}</td></tr>)}</tbody></table>
     {see && <PaymentView p={see} close={() => setSee(null)} />}</>;
 }
 export function Payments() {
-  const l = useLoad<Payment[]>('payments'), [tab, setTab] = useState<'in' | 'out'>('in'), [add, setAdd] = useState(false);
+  const l = useLoad<Payment[]>('payments'), { can } = useStore(), [tab, setTab] = useState<'in' | 'out'>(can('payments.view') ? 'in' : 'out'), [add, setAdd] = useState(false);
   return <>
-    <div className="head"><h1 className="grow">Payments</h1><button className="btn main-btn" onClick={() => setAdd(true)}>{tab === 'in' ? 'Receive payment' : 'Pay supplier'}</button></div>
-    <Tabs v={tab} set={setTab} opts={[['in', 'Received'], ['out', 'Paid to suppliers']]} />
+    <div className="head"><h1 className="grow">Payments</h1>{can(tab === 'in' ? 'payments.edit' : 'suppliers.money') && <button className="btn main-btn" onClick={() => setAdd(true)}>{tab === 'in' ? 'Receive payment' : 'Pay supplier'}</button>}</div>
+    <Tabs v={tab} set={setTab} opts={sides(can, 'Received', 'Paid to suppliers')} />
     <Loading of={l}>{() => { const r = l.data!.filter((p) => p.direction === tab); return r.length ? <div className="panel flush scroll"><PaymentTable rows={r} done={l.reload} /></div> : <div className="panel empty"><p>No payments yet.</p></div>; }}</Loading>
     {add && <Modal title={tab === 'in' ? 'Receive payment' : 'Pay supplier'} close={() => setAdd(false)}><PaymentForm direction={tab} done={() => { setAdd(false); l.reload(); }} /></Modal>}
   </>;
 }
 export function Expenses() {
-  const { owner } = useStore(), l = useLoad<any[]>('expenses'), [f, set] = useState({ id: newId(), date: today(), category: '', amount: null as number | null, notes: '' });
+  const { can } = useStore(), l = useLoad<any[]>('expenses'), [f, set] = useState({ id: newId(), date: today(), category: '', amount: null as number | null, notes: '' });
   return <><div className="head"><h1 className="grow">Expenses</h1>{!!l.data?.length && <button className="btn" onClick={() => csv('Expenses', [['Date', 'For', 'Rs', 'Note'], ...l.data!.map((e) => [e.date, e.category, e.amount_cents / 100, e.notes])])}>Save for Excel</button>}</div>
     <div className="panel"><div className="cols"><F label="Date"><Text type="date" v={f.date} set={(date) => set({ ...f, date })} /></F><F label="What for"><input className="in" list="cats" value={f.category} onChange={(e) => set({ ...f, category: e.target.value })} /><datalist id="cats">{[...new Set(['Fuel', 'Salary', 'Transport', 'Rent', 'Phone', ...(l.data ?? []).map((e) => e.category)])].map((c) => <option key={c} value={c} />)}</datalist></F><F label="Amount (Rs)"><MoneyIn v={f.amount} set={(amount) => set({ ...f, amount })} /></F><F label="Note"><Text v={f.notes} set={(notes) => set({ ...f, notes })} /></F></div>
       <div className="row end" style={{ marginTop: 14 }}><Do className="btn main-btn" done="Expense saved" act={async () => { if (!f.amount || isBad(f.amount)) throw new Error('Type the amount'); await put('expenses/' + f.id, { date: f.date, category: f.category, amount_cents: f.amount, notes: f.notes }); set({ ...f, id: newId(), category: '', amount: null, notes: '' }); l.reload(); }}>Add expense</Do></div></div>
-    <Loading of={l}>{() => l.data!.length ? <div className="panel flush scroll"><table className="table cards"><thead><tr><th>Date</th><th>For</th><th>Note</th><th className="num">Rs.</th><th /></tr></thead><tbody>{l.data!.map((e) => <tr key={e.id}><td>{niceDate(e.date)}</td><td className="strong">{e.category}</td><td>{e.notes}</td><td className="num strong">{formatMoney(e.amount_cents)}</td><td className="num">{owner && <Do className="btn sm danger" ask="Remove this expense?" act={async () => { await post(`expenses/${e.id}/void`, {}); l.reload(); }}>Remove</Do>}</td></tr>)}</tbody></table></div> : <div className="panel empty"><p>No expenses yet.</p></div>}</Loading></>;
+    <Loading of={l}>{() => l.data!.length ? <div className="panel flush scroll"><table className="table cards"><thead><tr><th>Date</th><th>For</th><th>Note</th><th className="num">Rs.</th><th /></tr></thead><tbody>{l.data!.map((e) => <tr key={e.id}><td>{niceDate(e.date)}</td><td className="strong">{e.category}</td><td>{e.notes}</td><td className="num strong">{formatMoney(e.amount_cents)}</td><td className="num">{can('payments.remove') && <Do className="btn sm danger" ask="Remove this expense?" act={async () => { await post(`expenses/${e.id}/void`, {}); l.reload(); }}>Remove</Do>}</td></tr>)}</tbody></table></div> : <div className="panel empty"><p>No expenses yet.</p></div>}</Loading></>;
 }

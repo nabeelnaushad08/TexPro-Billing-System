@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { today } from '../../shared/calc';
-import type { Company, CompanyPart, Paper, User } from '../../shared/types';
+import type { Company, CompanyPart, Paper } from '../../shared/types';
 import { get, newId, passwordKey, post, put } from '../api';
+import { People } from './People';
 import { billDoc } from '../docs';
 import { print } from '../print';
 import { Preview } from '../Share';
-import { Loading, useLoad, useStore } from '../store';
-import { Badge, blankCustomer, Check, Do, F, isBad, Modal, save, Tabs, Text, WholeIn } from '../ui';
+import { Loading, useLoad, useRoute, useStore } from '../store';
+import { blankCustomer, Check, Do, F, isBad, save, Tabs, Text, WholeIn } from '../ui';
 
 type Tab = 'company' | 'bills' | 'print' | 'reminders' | 'users' | 'me' | 'data';
 export function Settings() {
-  const { owner } = useStore(), [tab, setTab] = useState<Tab>(owner ? 'company' : 'me');
-  const opts: [Tab, string][] = [['company', 'Company'], ['bills', 'Bills and numbers'], ['print', 'Printing'], ['reminders', 'Reminders'], ['users', 'People'], ['me', 'My password'], ['data', 'Backup and history']];
-  return <><div className="head"><h1>Settings</h1></div><Tabs v={tab} set={setTab} opts={owner ? opts : opts.filter(([k]) => ['print', 'reminders', 'me'].includes(k))} />
-    {tab === 'company' && <CompanyTab />}{tab === 'bills' && <BillsTab />}{tab === 'print' && <PrintTab />}{tab === 'reminders' && <RemindTab />}{tab === 'users' && <UsersTab />}{tab === 'me' && <MeTab />}{tab === 'data' && <DataTab />}</>;
+  const { owner, can } = useStore(), edit = can('settings.edit'), { q } = useRoute(), [tab, setTab] = useState<Tab>((q.get('tab') as Tab) ?? (edit ? 'company' : 'me'));
+  const opts: [Tab, string][] = [['company', 'Company'], ['bills', 'Bills and numbers'], ['print', 'Printing'], ['reminders', 'Reminders'], ['users', 'People'], ['me', 'My password'], ['data', owner ? 'Backup and history' : 'History']];
+  const shown = opts.filter(([k]) => (k === 'company' || k === 'bills' ? edit : k === 'users' ? owner : k === 'data' ? can('activity.view') : true));
+  return <><div className="head"><h1>Settings</h1></div><Tabs v={tab} set={setTab} opts={shown} />
+    {tab === 'company' && edit && <CompanyTab />}{tab === 'bills' && edit && <BillsTab />}{tab === 'print' && <PrintTab />}{tab === 'reminders' && <RemindTab />}{tab === 'users' && owner && <People />}{tab === 'me' && <MeTab />}{tab === 'data' && can('activity.view') && <DataTab />}</>;
 }
 const sampleBill = (company: Company) => billDoc({ id: '', number: 'TEST', type_key: '', title: 'TEST PRINT', show_company: 1, customer_id: '', order_id: null, date: today(), due_date: null, discount_mode: 'percent', discount_value: 1000, discount_show: 'full', gross_cents: 0, discount_cents: 0, total_cents: 0, notes: '', void: 0, version: 1, lines: [{ sheet_id: null, product_id: null, row_group: null, col_group: null, description: 'Sample item White 30/32/34', unit_label: 'Doz', unit_pcs: 12, pcs: 66, rate_cents: 10000, discountable: 1 }] }, company, blankCustomer('Test customer'));
 
@@ -41,7 +43,7 @@ function BillsTab() {
     <div className="row end"><Do className="btn main-btn" done="Bills and numbers saved" act={async () => { if (isBad(...t.map((x) => x.next), ...n.map((x) => x.next), ...u.map((x) => x.pcs))) throw new Error('Correct the box marked red'); await put('settings', { billTypes: t, counters: n, units: u }); await reload(); }}>Save bills and numbers</Do></div></>;
 }
 function PrintTab() {
-  const { boot, reload, owner, toast } = useStore(), [p, setP] = useState<Paper>(boot.prefs.billPaper), [on, setOn] = useState(!!boot.prefs.copiesOn), [n, setN] = useState(boot.prefs.copies ?? 2);
+  const { boot, reload, can, toast } = useStore(), owner = can('settings.edit'), [p, setP] = useState<Paper>(boot.prefs.billPaper), [on, setOn] = useState(!!boot.prefs.copiesOn), [n, setN] = useState(boot.prefs.copies ?? 2);
   const cmd = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --user-data-dir="%LOCALAPPDATA%\\TexProPrint" --kiosk-printing --app=${location.origin}`;
   return <><section className="panel stack"><h2>Paper</h2><p>Works with any printer this computer or phone can already print to: cable, Wi-Fi or Bluetooth, page or thermal roll. Choose the paper size and press Print.</p>
     <div className="row"><select className="in" style={{ width: 'auto' }} aria-label="Paper for bills" value={p} onChange={(e) => setP(e.target.value as Paper)}><option value="A4">A4 page</option><option value="A5">A5 page</option><option value="80">80 mm thermal roll</option><option value="58">58 mm thermal roll</option></select><Do act={() => print(sampleBill(boot.company), p, on ? n : 1)}>Print a test</Do>{owner && <Do className="btn main-btn" done="Saved as the usual paper for bills" act={async () => { await put('settings', { prefs: { ...boot.prefs, billPaper: p } }); await reload(); }}>Use this for bills</Do>}</div></section>
@@ -52,7 +54,7 @@ function PrintTab() {
       <textarea className="in" readOnly value={cmd} onFocus={(e) => e.target.select()} aria-label="Shortcut line" /><div><Do act={async () => { await navigator.clipboard.writeText(cmd); toast('Copied'); }}>Copy the line</Do></div></section></>;
 }
 function RemindTab() {
-  const { boot, reload, owner, toast } = useStore(), [d, setD] = useState<number | null>(boot.prefs.chequeDays), [cc, setCc] = useState(boot.prefs.countryCode);
+  const { boot, reload, can, toast } = useStore(), owner = can('settings.edit'), [d, setD] = useState<number | null>(boot.prefs.chequeDays), [cc, setCc] = useState(boot.prefs.countryCode);
   const on = async () => {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('This browser cannot show reminders. On an iPhone, first add the system to the Home Screen and open it from there.');
     if ((await Notification.requestPermission()) !== 'granted') throw new Error('Reminders are blocked for this site. Allow notifications in the browser settings, then try again.');
@@ -64,22 +66,14 @@ function RemindTab() {
   return <><section className="panel stack"><h2>On this device</h2><p>Get a message at 8 in the morning when a cheque has to be banked or an order is due, even when the system is closed. Turn it on once on each phone or computer.</p><div><Do className="btn main-btn" act={on}>Turn on reminders here</Do></div></section>
     {owner && <section className="panel stack"><h2>For everyone</h2><div className="cols"><F label="Remind this many days before a cheque date"><WholeIn v={d} set={setD} /></F><F label="Country code for WhatsApp" hint="94 is Sri Lanka"><Text v={cc} set={setCc} inputMode="numeric" /></F></div><div className="row end"><Do className="btn main-btn" done="Reminder settings saved" act={async () => { if (d === null || isBad(d)) throw new Error('Type a number of days'); await put('settings', { prefs: { ...boot.prefs, chequeDays: d, countryCode: cc } }); await reload(); }}>Save</Do></div></section>}</>;
 }
-function UsersTab() {
-  const l = useLoad<User[]>('users'), { boot } = useStore(), [e, set] = useState<(User & { password: string; isNew?: boolean }) | null>(null);
-  return <section className="panel stack"><p className="muted">Give each person their own sign-in, so the history shows who did what. Staff can take orders, bill and receive payments. Only owners can change products and settings, cancel bills, remove payments and see costs.</p><Loading of={l}>{() => <table className="table"><tbody>{l.data!.map((u) => <tr key={u.id} className={u.active ? '' : 'off'}><td className="strong">{u.name}</td><td>{u.username}</td><td><Badge>{u.role === 'owner' ? 'Owner' : 'Staff'}</Badge></td><td className="num"><button className="btn sm" onClick={() => set({ ...u, password: '' })}>Change</button></td></tr>)}</tbody></table>}</Loading>
-    <div><button className="btn" onClick={() => set({ id: newId(), username: '', name: '', role: 'staff', active: 1, password: '', isNew: true })}>+ Add a person</button></div>
-    {e && <Modal title={e.isNew ? 'Add a person' : e.name} close={() => set(null)}><form className="stack" onSubmit={(x) => x.preventDefault()}><F label="Name"><Text v={e.name} set={(name) => set({ ...e, name })} /></F><F label="Username"><Text v={e.username} set={(username) => set({ ...e, username })} disabled={!e.isNew} autoComplete="off" autoCapitalize="none" /></F><F label={e.isNew ? 'Password' : 'New password'} hint={e.isNew ? 'At least 10 characters' : 'Leave empty to keep the current one'}><Text v={e.password} set={(password) => set({ ...e, password })} type="password" autoComplete="new-password" /></F>
-      <F label="Can do"><select className="in" value={e.role} disabled={e.id === boot.user.id} onChange={(x) => set({ ...e, role: x.target.value as User['role'] })}><option value="staff">Staff</option><option value="owner">Owner (everything)</option></select></F>{!e.isNew && e.id !== boot.user.id && <Check on={!!e.active} set={(v) => set({ ...e, active: v ? 1 : 0 })}>Can sign in</Check>}
-      <div className="row end"><Do className="btn main-btn" done="Saved" act={async () => { if ((e.isNew || e.password) && e.password.length < 10) throw new Error('Use at least 10 characters for the password'); await put('users/' + e.id, { name: e.name, username: e.username, role: e.role, active: e.active, key: e.password ? await passwordKey(e.username, e.password) : undefined }); set(null); l.reload(); }}>Save</Do></div></form></Modal>}</section>;
-}
 function MeTab() {
   const { boot } = useStore(), [f, set] = useState({ old: '', a: '', b: '' });
   return <form className="panel stack" style={{ maxWidth: 460 }} onSubmit={(e) => e.preventDefault()}><F label="Current password"><Text v={f.old} set={(old) => set({ ...f, old })} type="password" autoComplete="current-password" /></F><F label="New password" hint="At least 10 characters"><Text v={f.a} set={(a) => set({ ...f, a })} type="password" autoComplete="new-password" /></F><F label="New password again"><Text v={f.b} set={(b) => set({ ...f, b })} type="password" autoComplete="new-password" /></F>
     <div><Do className="btn main-btn" done="Password changed. Other devices are signed out." act={async () => { if (f.a.length < 10) throw new Error('Use at least 10 characters for the password'); if (f.a !== f.b) throw new Error('The two new passwords are not the same'); await post('password', { old: await passwordKey(boot.user.username, f.old), key: await passwordKey(boot.user.username, f.a) }); set({ old: '', a: '', b: '' }); }}>Change password</Do></div></form>;
 }
 function DataTab() {
-  const [find, setFind] = useState(''), [q, setQ] = useState(''), [more, setMore] = useState<any[]>([]), l = useLoad<any[]>('activity?q=' + encodeURIComponent(q)), rows = [...(l.data ?? []), ...more];
+  const { owner } = useStore(), [find, setFind] = useState(''), [q, setQ] = useState(''), [more, setMore] = useState<any[]>([]), l = useLoad<any[]>('activity?q=' + encodeURIComponent(q)), rows = [...(l.data ?? []), ...more];
   useEffect(() => { const t = setTimeout(() => { setMore([]); setQ(find.trim()); }, 300); return () => clearTimeout(t); }, [find]);
-  return <><section className="panel stack"><h2>Backup</h2><p>Save a copy of every customer, order, bill, payment and price to this computer. It holds private business details, so keep it somewhere safe.</p><div><Do className="btn main-btn" done="Backup saved in your Downloads" act={async () => save(new Blob([JSON.stringify(await get('backup'))], { type: 'application/json' }), `TexPro backup ${today()}.json`)}>Save a backup</Do></div></section>
+  return <>{owner && <section className="panel stack"><h2>Backup</h2><p>Save a copy of every customer, order, bill, payment and price to this computer. It holds private business details, so keep it somewhere safe.</p><div><Do className="btn main-btn" done="Backup saved in your Downloads" act={async () => save(new Blob([JSON.stringify(await get('backup'))], { type: 'application/json' }), `TexPro backup ${today()}.json`)}>Save a backup</Do></div></section>}
     <section className="panel flush"><h2>What was done</h2><div style={{ padding: '12px 18px', maxWidth: 340 }}><Text v={find} set={setFind} placeholder="Find a name, number or word" aria-label="Find in history" maxLength={60} /></div><Loading of={l}>{() => <div className="scroll"><table className="table"><tbody>{rows.map((a) => <tr key={a.id}><td className="nowrap muted">{new Date(a.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</td><td>{a.user_name}</td><td className="strong">{a.action}</td><td>{a.detail}</td></tr>)}</tbody></table>{rows.length > 0 && rows.length % 200 === 0 && <p style={{ padding: 14 }}><Do act={async () => { const x = await get<any[]>(`activity?q=${encodeURIComponent(q)}&before=${rows[rows.length - 1].id}`); setMore([...more, ...x]); }}>Show older</Do></p>}</div>}</Loading></section></>;
 }

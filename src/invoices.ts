@@ -1,4 +1,4 @@
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, changes, date, flag, id, int, mustHaveChanged, one, oneOf, optDate, optId, ownerOnly, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, date, flag, id, int, mustHaveChanged, need, one, oneOf, optDate, optId, save, stmt, str } from './lib';
 import { calcInvoice, formatMoney, formatPercent, found, niceDate, summarise, today } from '../shared/calc';
 import { customerLedgers } from './ledger';
 import { lineCosts } from './profit';
@@ -13,7 +13,8 @@ export async function listInvoices(c: Ctx) {
   return rows.map((r) => ({ ...r, paid_cents: ledgers.get(r.customer_id)?.paid.get(r.id) ?? 0 }));
 }
 
-async function load(env: AppEnv, iid: string): Promise<Invoice> {
+async function load(c: Ctx, iid: string): Promise<Invoice> {
+  const env = c.env;
   const [i, lines, payments] = await Promise.all([
     one(env, 'SELECT i.*, o.number order_number, u.name made_by FROM invoices i LEFT JOIN orders o ON o.id = i.order_id LEFT JOIN users u ON u.id = i.created_by WHERE i.id = ?', iid),
     all(env, `SELECT id, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable
@@ -22,16 +23,20 @@ async function load(env: AppEnv, iid: string): Promise<Invoice> {
   ]);
   if (!i) throw new HttpError(404, 'Bill not found');
   const l = (await customerLedgers(env, i.customer_id)).get(i.customer_id)!;
-  return { ...i, lines, payments, paid_cents: l.paid.get(iid) ?? 0, customer_balance: l.balance } as Invoice;
+  return {
+    ...i, lines, payments: can(c, 'payments.view') ? payments : [], payments_n: payments.length,
+    paid_cents: l.paid.get(iid) ?? 0, customer_balance: can(c, 'customers.money') ? l.balance : null,
+  } as Invoice;
 }
-export const getInvoice = (c: Ctx) => load(c.env, id(c.params[0]));
+export const getInvoice = (c: Ctx) => load(c, id(c.params[0]));
 
 /** The bill as it was before each change, newest first. */
 export async function invoiceVersions(c: Ctx) {
   const rows = await all(c.env, 'SELECT version, number, at, user_name, data FROM invoice_versions WHERE invoice_id = ? ORDER BY version DESC LIMIT 100', id(c.params[0]));
   return rows.map((r) => {
     const data = JSON.parse(r.data);
-    if (c.user.role !== 'owner') for (const l of data.lines) { delete l.cost_cents; delete l.std_cents; }
+    if (!can(c, 'costs.view')) for (const l of data.lines) { delete l.cost_cents; delete l.std_cents; }
+    if (!can(c, 'customers.money')) for (const k of ['opening_cents', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']) delete data.customer[k];
     return { ...r, data };
   });
 }
@@ -47,7 +52,7 @@ export async function saveInvoice(c: Ctx) {
   const b = c.body, iid = id(c.params[0]);
   const old = await one(c.env, 'SELECT * FROM invoices WHERE id = ?', iid);
   if (old?.void) throw new HttpError(409, 'This bill is cancelled');
-  if (old && b.version === undefined) return load(c.env, iid); // the same new bill sent twice
+  if (old && b.version === undefined) return load(c, iid); // the same new bill sent twice
   if (old && old.version !== b.version) throw new HttpError(409, 'Someone else changed this bill. Open it again to see the latest.');
   const customer = id(b.customer_id, 'Customer'), orderId = old ? old.order_id : optId(b.order_id, 'Order'), moved = !!old && old.customer_id !== customer;
 
@@ -194,32 +199,32 @@ export async function saveInvoice(c: Ctx) {
     // Money received for this bill goes with it, or stays with the first customer and counts for their other bills.
     const move = b.move_payments === true;
     list.push(
-      stmt(c.env, `INSERT INTO audit (user_name, action, detail, ref_id) SELECT ?, ?, ?, id FROM payments WHERE invoice_id = ? AND customer_id = ? AND void = 0`,
-        c.user.name, move ? 'Payment moved with its bill' : 'Payment kept, its bill was moved', said, iid, old.customer_id),
+      stmt(c.env, `INSERT INTO audit (user_name, user_id, action, detail, ref_id) SELECT ?, ?, ?, ?, id FROM payments WHERE invoice_id = ? AND customer_id = ? AND void = 0`,
+        c.user.name, c.user.id, move ? 'Payment moved with its bill' : 'Payment kept, its bill was moved', said, iid, old.customer_id),
       move ? stmt(c.env, 'UPDATE payments SET customer_id = ? WHERE invoice_id = ? AND customer_id = ? AND void = 0', customer, iid, old.customer_id)
         : stmt(c.env, 'UPDATE payments SET invoice_id = NULL WHERE invoice_id = ? AND customer_id = ? AND void = 0', iid, old.customer_id),
     );
   }
   const std = rows.filter((r) => r.keep === 'standard' && r.product_id), own = rows.filter((r) => r.keep === 'customer' && r.product_id);
   if (std.length) {
-    ownerOnly(c);
+    need(c, 'products.edit');
     list.push(stmt(c.env, `INSERT INTO prices (product_id, row_group, col_group, price_cents) SELECT ${f('product_id')}, ${f('row_group')}, ${f('col_group')}, ${f('rate_cents')} FROM json_each(?) WHERE true
       ON CONFLICT DO UPDATE SET price_cents = excluded.price_cents`, JSON.stringify(std)));
   }
+  if (own.length) need(c, 'prices.special');
   if (own.length) list.push(stmt(c.env, `INSERT INTO customer_prices (customer_id, product_id, row_group, col_group, price_cents) SELECT ?1, ${f('product_id')}, ${f('row_group')}, ${f('col_group')}, ${f('rate_cents')} FROM json_each(?2) WHERE true
       ON CONFLICT DO UPDATE SET price_cents = excluded.price_cents`, customer, JSON.stringify(own)));
   list.push(renumber
-    ? stmt(c.env, `INSERT INTO audit (user_name, action, detail, ref_id) SELECT ?, 'Changed bill', replace(?, 'a new number', number), id FROM invoices WHERE id = ?`, c.user.name, said, iid)
+    ? stmt(c.env, `INSERT INTO audit (user_name, user_id, action, detail, ref_id) SELECT ?, ?, 'Changed bill', replace(?, 'a new number', number), id FROM invoices WHERE id = ?`, c.user.name, c.user.id, said, iid)
     : audit(c, old ? 'Changed bill' : 'Made bill', said, iid));
   await save(c.env, list);
-  return load(c.env, iid);
+  return load(c, iid);
 }
 
 export async function voidInvoice(c: Ctx) {
-  ownerOnly(c);
   const iid = id(c.params[0]), i = await one(c.env, 'SELECT * FROM invoices WHERE id = ?', iid);
   if (!i) throw new HttpError(404, 'Bill not found');
-  if (i.void) return load(c.env, iid);
+  if (i.void) return load(c, iid);
   await save(c.env, [
     stmt(c.env, 'UPDATE invoices SET void = 1, version = version + 1 WHERE id = ?', iid),
     stmt(c.env, 'DELETE FROM invoice_sheets WHERE invoice_id = ?', iid),
@@ -227,5 +232,5 @@ export async function voidInvoice(c: Ctx) {
     stmt(c.env, `UPDATE orders SET status = 'checked', version = version + 1 WHERE id = ? AND status IN ('billed','delivered')`, i.order_id),
     audit(c, 'Cancelled bill', str(c.body.reason, 'Reason', 300), iid),
   ]);
-  return load(c.env, iid);
+  return load(c, iid);
 }

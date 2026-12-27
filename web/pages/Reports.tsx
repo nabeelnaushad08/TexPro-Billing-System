@@ -7,7 +7,7 @@ import { F, Tabs, Text } from '../ui';
 import { ProfitReport, Table } from './Profit';
 
 export function Reports() {
-  const now = today(), first = now.slice(0, 8) + '01', lastEnd = addDays(first, -1), [r, setR] = useState([first, now]), { owner } = useStore(), [tab, setTab] = useState<'profit' | 'sales'>(owner ? 'profit' : 'sales'), l = useLoad<any>(tab === 'sales' && r[0] && r[1] ? `reports?from=${r[0]}&to=${r[1]}` : null);
+  const now = today(), first = now.slice(0, 8) + '01', lastEnd = addDays(first, -1), [r, setR] = useState([first, now]), { can } = useStore(), owner = can('costs.view'), [tab, setTab] = useState<'profit' | 'sales'>(owner ? 'profit' : 'sales'), l = useLoad<any>(tab === 'sales' && r[0] && r[1] ? `reports?from=${r[0]}&to=${r[1]}` : null);
   const pre: [string, string, string][] = [['Today', now, now], ['Last 7 days', addDays(now, -6), now], ['This month', first, now], ['Last month', lastEnd.slice(0, 8) + '01', lastEnd], ['This year', now.slice(0, 4) + '-01-01', now]];
   return <><div className="head"><h1 className="grow">Reports</h1></div>
     <div className="panel row" style={{ alignItems: 'end' }}><F label="From"><Text type="date" v={r[0]} set={(v) => setR([v, r[1]])} /></F><F label="To"><Text type="date" v={r[1]} set={(v) => setR([r[0], v])} /></F><div className="chips">{pre.map(([t, a, b]) => <button key={t} className={'chip' + (r[0] === a && r[1] === b ? ' on' : '')} onClick={() => setR([a, b])}>{t}</button>)}</div></div>

@@ -1,3 +1,5 @@
+import type { Perm, Role, WorksFor } from './access';
+
 export interface Group { id: string; label: string }
 export interface Row { id: string; label: string; group: string; blank?: boolean }
 export interface Col { id: string; label: string; group: string }
@@ -27,7 +29,8 @@ export type CompanyPart = 'logo' | 'address' | 'email' | 'reg' | 'bank' | 'foote
 export interface Company { name: string; address: string; phones: CompanyPhone[]; email: string; reg: string; bank: string; footer: string; hide: CompanyPart[] }
 export interface Prefs { chequeDays: number; countryCode: string; billPaper: Paper; categories: string[]; copiesOn?: boolean; copies?: number }
 export type Paper = 'A4' | 'A5' | '80' | '58';
-export interface User { id: string; username: string; name: string; role: 'owner' | 'staff'; active?: number }
+/** perms is worked out by the server from the job and the owner's changes. */
+export interface User { id: string; username: string; name: string; role: Role; perms: Perm[]; phone: string; works_for: WorksFor; active?: number }
 
 export interface Order {
   id: string; number: string; kind: 'customer' | 'supplier'; customer_id: string | null; supplier_id: string | null;
@@ -42,7 +45,7 @@ export interface Invoice {
   id: string; number: string; type_key: string; title: string; show_company: number; customer_id: string; order_id: string | null;
   date: string; due_date: string | null; discount_mode: 'percent' | 'amount'; discount_value: number; discount_show: DiscountShow;
   gross_cents: number; discount_cents: number; total_cents: number; notes: string; void: number; version: number; lines: Line[];
-  paid_cents?: number; payments?: Pick<Payment, 'id' | 'number' | 'date' | 'method' | 'amount_cents' | 'cheque_no' | 'cheque_status'>[];
+  paid_cents?: number; payments_n?: number; payments?: Pick<Payment, 'id' | 'number' | 'date' | 'method' | 'amount_cents' | 'cheque_no' | 'cheque_status'>[];
 }
 /** A bill as it was before a change. */
 export interface InvoiceVersion { version: number; number: string; at: string; user_name: string; data: Invoice & { customer: Customer } }
@@ -52,4 +55,4 @@ export interface Payment {
   cheque_no: string | null; bank: string | null; cheque_date: string | null; cheque_status: ChequeStatus | null; status_date: string | null; notes: string; void: number;
 }
 export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced';
-export interface Alert { kind: 'cheque' | 'delivery' | 'overdue' | 'stock' | 'cheque_out'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number }
+export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. */ need: Perm[] }

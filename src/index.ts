@@ -1,4 +1,5 @@
-import { type AppEnv, type Ctx, type Handler, HttpError } from './lib';
+import { type AppEnv, type Ctx, type Handler, HttpError, need, ownerOnly } from './lib';
+import type { Perm } from '../shared/access';
 import * as auth from './auth';
 import * as cat from './catalog';
 import * as ord from './orders';
@@ -8,55 +9,58 @@ import * as profit from './profit';
 import * as push from './push';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
-const routes: [string, RegExp, Handler][] = ([
-  ['GET', 'bootstrap', cat.bootstrap],
-  ['PUT', 'settings', cat.saveSettings],
-  ['POST', 'password', auth.changePassword],
-  ['GET', 'users', auth.listUsers],
-  ['PUT', `users/${ID}`, auth.saveUser],
-  ['PUT', `products/${ID}`, cat.saveProduct],
-  ['GET', 'customers/balances', cat.customerBalances],
-  ['GET', `customers/${ID}`, cat.customerDetail],
-  ['PUT', `customers/${ID}`, cat.saveCustomer],
-  ['GET', `customers/${ID}/prices`, cat.customerPrices],
-  ['PUT', `customers/${ID}/prices`, cat.saveCustomerPrices],
-  ['GET', 'suppliers/balances', cat.supplierBalances],
-  ['GET', `suppliers/${ID}`, cat.supplierDetail],
-  ['PUT', `suppliers/${ID}`, cat.saveSupplier],
-  ['GET', 'orders', ord.listOrders],
-  ['GET', 'orders/waiting', ord.waiting],
-  ['GET', `orders/${ID}`, ord.getOrder],
-  ['PUT', `orders/${ID}`, ord.saveOrder],
-  ['POST', `orders/${ID}/status`, ord.setOrderStatus],
-  ['GET', 'stock', ord.stock],
-  ['POST', `stock/${ID}/count`, ord.countStock],
-  ['GET', 'invoices', inv.listInvoices],
-  ['GET', `invoices/${ID}`, inv.getInvoice],
-  ['PUT', `invoices/${ID}`, inv.saveInvoice],
-  ['GET', `invoices/${ID}/versions`, inv.invoiceVersions],
-  ['POST', `invoices/${ID}/void`, inv.voidInvoice],
-  ['GET', 'payments', mon.listPayments],
-  ['PUT', `payments/${ID}`, mon.savePayment],
-  ['POST', `payments/${ID}/void`, mon.voidPayment],
-  ['POST', `payments/${ID}/cheque`, mon.chequeStatus],
-  ['PUT', `supplier-bills/${ID}`, mon.saveSupplierBill],
-  ['POST', `supplier-bills/${ID}/void`, (c) => mon.voidRow(c, 'supplier_bills')],
-  ['GET', 'expenses', mon.listExpenses],
-  ['PUT', `expenses/${ID}`, mon.saveExpense],
-  ['POST', `expenses/${ID}/void`, (c) => mon.voidRow(c, 'expenses')],
-  ['GET', 'alerts', (c) => mon.alerts(c.env)],
-  ['GET', 'dashboard', mon.dashboard],
-  ['GET', 'reports', mon.report],
-  ['GET', 'reports/profit', profit.profitReport],
-  ['POST', 'reports/costs', profit.fillCosts],
-  ['GET', `invoices/${ID}/costs`, profit.invoiceCosts],
-  ['POST', `invoices/${ID}/costs`, profit.saveInvoiceCosts],
-  ['GET', 'search', cat.search],
-  ['GET', 'activity', cat.activity],
-  ['GET', 'backup', cat.backup],
-  ['GET', 'push', push.pushKey],
-  ['POST', 'push', push.subscribe],
-] as [string, string, Handler][]).map(([m, p, h]) => [m, new RegExp(`^/api/${p}$`), h]);
+// Every address says who may use it: 'any' signed-in person, only the 'owner', or people with (one of) the permissions named.
+// Handlers check further with need() and can() where it depends on what is being saved.
+type Who = 'any' | 'owner' | Perm | Perm[];
+const routes: [string, RegExp, Who, Handler][] = ([
+  ['GET', 'bootstrap', 'any', cat.bootstrap],
+  ['PUT', 'settings', 'settings.edit', cat.saveSettings],
+  ['POST', 'password', 'any', auth.changePassword],
+  ['GET', 'users', 'owner', auth.listUsers],
+  ['PUT', `users/${ID}`, 'owner', auth.saveUser],
+  ['PUT', `products/${ID}`, 'products.edit', cat.saveProduct],
+  ['GET', 'customers/balances', 'customers.money', cat.customerBalances],
+  ['GET', `customers/${ID}`, 'customers.view', cat.customerDetail],
+  ['PUT', `customers/${ID}`, 'customers.edit', cat.saveCustomer],
+  ['GET', `customers/${ID}/prices`, 'prices.view', cat.customerPrices],
+  ['PUT', `customers/${ID}/prices`, 'prices.special', cat.saveCustomerPrices],
+  ['GET', 'suppliers/balances', 'suppliers.money', cat.supplierBalances],
+  ['GET', `suppliers/${ID}`, 'suppliers.view', cat.supplierDetail],
+  ['PUT', `suppliers/${ID}`, 'suppliers.edit', cat.saveSupplier],
+  ['GET', 'orders', ['orders.view', 'buying.view'], ord.listOrders],
+  ['GET', 'orders/waiting', 'buying.edit', ord.waiting],
+  ['GET', `orders/${ID}`, ['orders.view', 'buying.view'], ord.getOrder],
+  ['PUT', `orders/${ID}`, ['orders.edit', 'orders.check', 'buying.edit'], ord.saveOrder],
+  ['POST', `orders/${ID}/status`, ['orders.cancel', 'deliveries.assign', 'buying.edit'], ord.setOrderStatus],
+  ['GET', 'stock', 'stock.view', ord.stock],
+  ['POST', `stock/${ID}/count`, 'stock.count', ord.countStock],
+  ['GET', 'invoices', 'bills.view', inv.listInvoices],
+  ['GET', `invoices/${ID}`, 'bills.view', inv.getInvoice],
+  ['PUT', `invoices/${ID}`, 'bills.edit', inv.saveInvoice],
+  ['GET', `invoices/${ID}/versions`, 'bills.view', inv.invoiceVersions],
+  ['POST', `invoices/${ID}/void`, 'bills.cancel', inv.voidInvoice],
+  ['GET', 'payments', ['payments.view', 'suppliers.money'], mon.listPayments],
+  ['PUT', `payments/${ID}`, ['payments.edit', 'suppliers.money'], mon.savePayment],
+  ['POST', `payments/${ID}/void`, 'payments.remove', mon.voidPayment],
+  ['POST', `payments/${ID}/cheque`, ['payments.edit', 'suppliers.money'], mon.chequeStatus],
+  ['PUT', `supplier-bills/${ID}`, 'suppliers.money', mon.saveSupplierBill],
+  ['POST', `supplier-bills/${ID}/void`, 'payments.remove', (c) => mon.voidRow(c, 'supplier_bills')],
+  ['GET', 'expenses', 'expenses.edit', mon.listExpenses],
+  ['PUT', `expenses/${ID}`, 'expenses.edit', mon.saveExpense],
+  ['POST', `expenses/${ID}/void`, 'payments.remove', (c) => mon.voidRow(c, 'expenses')],
+  ['GET', 'alerts', 'any', (c) => mon.alerts(c.env, c.user)],
+  ['GET', 'dashboard', 'any', mon.dashboard],
+  ['GET', 'reports', 'reports.view', mon.report],
+  ['GET', 'reports/profit', 'costs.view', profit.profitReport],
+  ['POST', 'reports/costs', 'costs.view', profit.fillCosts],
+  ['GET', `invoices/${ID}/costs`, 'costs.view', profit.invoiceCosts],
+  ['POST', `invoices/${ID}/costs`, 'costs.view', profit.saveInvoiceCosts],
+  ['GET', 'search', 'any', cat.search],
+  ['GET', 'activity', ['activity.view', 'bills.view', 'payments.view', 'suppliers.money'], cat.activity],
+  ['GET', 'backup', 'owner', cat.backup],
+  ['GET', 'push', 'any', push.pushKey],
+  ['POST', 'push', 'any', push.subscribe],
+] as [string, string, Who, Handler][]).map(([m, p, w, h]) => [m, new RegExp(`^/api/${p}$`), w, h]);
 
 async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {
   const path = url.pathname;
@@ -79,10 +83,11 @@ async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {
   const user = await auth.currentUser(env, req);
   if (path === '/api/me') return Response.json({ user, setup: user ? false : await auth.needsSetup(env) });
   if (!user) throw new HttpError(401, 'Please sign in');
-  for (const [method, re, handler] of routes) {
+  for (const [method, re, who, handler] of routes) {
     const m = method === req.method ? re.exec(path) : null;
     if (!m) continue;
     const c: Ctx = { env, req, url, params: m.slice(1), body, user };
+    if (who === 'owner') ownerOnly(c); else if (who !== 'any') need(c, ...(Array.isArray(who) ? who : [who]));
     const out = await handler(c);
     return out instanceof Response ? out : Response.json(out);
   }

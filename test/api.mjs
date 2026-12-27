@@ -23,7 +23,7 @@ await a.ok('POST', 'setup', { code: 'test-code', username: 'Boss', name: 'Boss',
 await a.no(409, 'POST', 'setup', { code: 'TEST-CODE', username: 'evil', name: 'Evil', key: K });
 await a.no(403, 'PUT', 'customers/x', {}, { origin: 'https://evil.example' });
 const s = client();
-await a.ok('PUT', `users/${uid()}`, { username: 'staff', name: 'Staff', role: 'staff', key: K2 });
+const sid = uid(); await a.ok('PUT', `users/${sid}`, { username: 'staff', name: 'Staff', role: 'manager', changes: { 'bills.cancel': 0 }, key: K2 });
 await s.no(401, 'POST', 'login', { username: 'staff', key: K });
 await s.ok('POST', 'login', { username: 'STAFF', key: K2 });
 await s.no(403, 'GET', 'users'); await s.no(403, 'PUT', 'settings', { prefs: {} }); await s.no(403, 'GET', 'backup');
@@ -137,6 +137,47 @@ assert(!back.tables.users && !JSON.stringify(back.tables.settings).includes('jwk
 await a.no(400, 'POST', 'push', { endpoint: 'https://evil.example/x' });
 step('reports add up; backup leaves out passwords and keys');
 
+let people = 0; const join = async (role, changes = {}) => { const c = client(), u = uid(), username = role + ++people; await a.ok('PUT', `users/${u}`, { username, name: role, role, changes, key: K2 }); await c.ok('POST', 'login', { username, key: K2 }); return Object.assign(c, { uid: u, username }); };
+{
+// each kind of login, with a real session of its own
+const taker = await join('orders'), stores = await join('stores'), acc = await join('accounts'), del = await join('delivery');
+await a.no(400, 'PUT', `users/${uid()}`, { username: 'bad', name: 'x', role: 'boss', key: K2 }); await a.no(400, 'PUT', `users/${uid()}`, { username: 'bad', name: 'x', role: 'stores', changes: { nonsense: 1 }, key: K2 });
+let tb = await taker.ok('GET', 'bootstrap'); const shop = tb.customers.find((x) => x.id === cust);
+assert.deepEqual([shop.opening_cents, shop.discount_bp, shop.credit_days], [0, 0, 0]); assert(tb.products[0].prices.every((x) => x.cost === null)); assert.equal(tb.suppliers.length, 0);
+await taker.ok('PUT', `customers/${cust}`, { ...shop, phone: '0770000000', opening_cents: 5, discount_bp: 9000 });
+const kept = (await a.ok('GET', 'bootstrap')).customers.find((x) => x.id === cust); assert.deepEqual([kept.phone, kept.opening_cents, kept.discount_bp, kept.credit_days], ['0770000000', 100000, 1000, 30]);
+const seen = await taker.ok('GET', `customers/${cust}`); assert.deepEqual([seen.balance, seen.invoices, seen.payments], [null, null, null]); assert(!('billed' in seen));
+step('an order taker sees no money, and saving a shop cannot change its terms');
+
+const sh = () => sheet('apsara', [{ r: 'white', c: '32', o: 12, s: 12 }, { r: 'black', c: '32', o: 24, s: null }]), id2 = uid(), ord2 = { kind: 'customer', customer_id: cust, date: T, due_date: null, notes: '', status: 'checked', sheets: [sh()] };
+let q = await taker.ok('PUT', `orders/${id2}`, ord2); assert.equal(q.status, 'open'); assert(q.sheets[0].cells.every((x) => x.s === null));
+await taker.no(403, 'POST', `orders/${id2}/status`, { status: 'cancelled' });
+await stores.no(403, 'PUT', `orders/${uid()}`, ord2);
+const sb = await stores.ok('GET', 'bootstrap'); assert.equal(sb.customers.length, 0); assert(sb.products.length && sb.products.every((x) => !x.prices.length));
+q = await stores.ok('PUT', `orders/${id2}`, { ...q, customer_id: other, notes: 'hacked', status: 'checked', sheets: [{ ...q.sheets[0], cells: [{ r: 'white', c: '32', o: 999, s: 6 }, { r: 'black', c: '32', o: 24, s: 24 }] }] });
+assert.deepEqual([q.customer_id, q.notes, q.status, q.sheets[0].cells.find((x) => x.r === 'white').o, q.sheets[0].cells.find((x) => x.r === 'white').s], [cust, '', 'checked', 12, 6]);
+q = await taker.ok('PUT', `orders/${id2}`, { ...q, notes: 'call first' }); assert.equal(q.status, 'checked'); assert.equal(q.sheets[0].cells.find((x) => x.r === 'white').s, 6);
+q = await taker.ok('PUT', `orders/${id2}`, { ...q, sheets: [{ ...q.sheets[0], cells: [{ r: 'white', c: '32', o: 36, s: 36 }] }] }); assert.equal(q.status, 'open'); assert.equal(q.sheets[0].cells[0].s, null);
+step('taking an order and checking it stay separate jobs on the server');
+
+const shut = { taker: ['invoices', 'payments', 'reports?from=' + T + '&to=' + T, 'customers/balances', 'users', 'backup', 'activity', 'suppliers/' + sup, 'orders?kind=supplier', 'expenses'], stores: ['invoices', `customers/${cust}`, 'payments', 'suppliers/balances', `customers/${cust}/prices`, `activity?ref=${iid}`], del: ['orders?kind=customer', `orders/${id2}`, 'invoices', 'stock', `customers/${cust}`, 'payments', 'reports?from=' + T + '&to=' + T], acc: ['reports/profit?from=' + T + '&to=' + T, 'users', 'backup', 'activity', `activity?ref=${id2}`] };
+for (const [who, c] of Object.entries({ taker, stores, del, acc })) { for (const x of shut[who]) await c.no(403, 'GET', x); for (const x of ['bootstrap', 'alerts', 'dashboard', 'search?q=sh']) await c.ok('GET', x); }
+for (const c of [taker, stores, del]) { await c.no(403, 'PUT', `invoices/${uid()}`, bill); await c.no(403, 'PUT', `payments/${uid()}`, pay({ method: 'cash', amount_cents: 1 })); await c.no(403, 'PUT', 'settings', {}); await c.no(403, 'PUT', `users/${uid()}`, { role: 'owner' }); await c.no(403, 'PUT', 'products/senorita', P.senorita); }
+const db = await del.ok('GET', 'bootstrap'); assert.deepEqual([db.customers, db.suppliers, db.products], [[], [], []]); assert.deepEqual(await del.ok('GET', 'search?q=sh'), []); assert.deepEqual(await del.ok('GET', 'alerts'), []);
+const dd = await stores.ok('GET', 'dashboard'); for (const x of ['sales', 'got', 'owed', 'top', 'inHand']) assert(!(x in dd), x); assert((await stores.ok('GET', 'alerts')).every((x) => ['check', 'stock'].includes(x.kind)));
+assert((await acc.ok('GET', `reports?from=${T}&to=${T}`)).byProduct.every((x) => !('profit' in x) && !('cost' in x)));
+step('each kind of login reaches only its own work, by address as well as on screen');
+
+await acc.no(403, 'GET', 'stock'); await a.ok('PUT', `users/${acc.uid}`, { name: 'accounts', role: 'accounts', changes: { 'stock.view': 1, 'payments.view': 0 } }); // takes effect at once
+await acc.ok('GET', 'stock'); await acc.no(403, 'PUT', `payments/${uid()}`, pay({ method: 'cash', amount_cents: 1 }));
+assert((await acc.ok('GET', 'payments')).every((x) => x.direction === 'out'));
+const pe = await join('manager', { 'products.edit': 1 }); const mine = (await pe.ok('GET', 'bootstrap')).products.find((x) => x.id === 'senorita'); assert.equal(mine.prices[0].cost, null);
+await pe.ok('PUT', 'products/senorita', { ...mine, prices: [{ ...mine.prices[0], price: 21000, cost: 1 }] });
+assert.deepEqual((await a.ok('GET', 'bootstrap')).products.find((x) => x.id === 'senorita').prices.map((x) => [x.price, x.cost]), [[21000, 15000]]);
+await a.ok('PUT', `users/${del.uid}`, { name: 'delivery', role: 'delivery', active: 0 }); await del.no(401, 'GET', 'bootstrap');
+step('the owner can allow or stop one thing for one person; a closed login stops at once');
+}
+
 // real cost and profit, on days of their own
 const D = day(-40), prof = (f = D, t = D) => a.ok('GET', `reports/profit?from=${f}&to=${t}`), cost = async (list, bp, price = 20000) => a.ok('PUT', 'products/apsara', { ...P.apsara, buy_discount_bp: bp, prices: list === null ? [] : [{ rg: 'white', cg: aps, price, list }] });
 const aps = P.apsara.layout.colGroups[0].id, item = (pcs, rate, x = {}) => ({ sheet_id: null, product_id: 'apsara', row_group: 'white', col_group: aps, description: 'Apsara White', unit_label: 'Doz', unit_pcs: 12, pcs, rate_cents: rate, discountable: 1, ...x });
@@ -240,6 +281,21 @@ step('costs can be filled in and corrected; returns, months and cancelled bills 
   assert.deepEqual(two.map((r) => r.status).sort(), [200, 409]); const won = two.findIndex((r) => r.status === 200) + 1;
   assert.equal((await stock())['senorita|whitehl|30'], start['senorita|whitehl|30'] - 18 - won);
 
+  // someone allowed to change bills but not to see orders, payments or what customers owe
+  const few = await join('orders', { 'bills.view': 1, 'bills.edit': 1, 'orders.view': 0 }), look = await join('orders', { 'bills.view': 1 }), pid = uid();
+  await s.ok('PUT', `payments/${pid}`, { direction: 'in', customer_id: A, invoice_id: iid, date: T, method: 'cash', amount_cents: 5000 });
+  const seen = await few.ok('GET', `invoices/${iid}`), had = await stock();
+  assert.deepEqual([seen.payments, seen.payments_n, seen.customer_balance], [[], 1, null]);
+  const body = { ...seen, version: seen.version, sheet_ids: undefined, notes: 'by few', customer_id: B, expect_total: seen.total_cents };
+  await look.no(403, 'PUT', `invoices/${iid}`, body); await few.no(409, 'PUT', `invoices/${iid}`, body);
+  const kept = await few.ok('PUT', `invoices/${iid}`, { ...body, move_payments: true });
+  assert.deepEqual([kept.notes, kept.order_id, kept.lines.length], ['by few', oid, seen.lines.length]); assert.deepEqual(await stock(), had);
+  assert.equal((await s.ok('GET', 'payments')).find((p) => p.id === pid).customer_id, B);
+  const oldOnes = await few.ok('GET', `invoices/${iid}/versions`); assert.equal('credit_limit_cents' in oldOnes[0].data.customer, false); assert.equal('credit_limit_cents' in (await s.ok('GET', `invoices/${iid}/versions`))[0].data.customer, true);
+  assert((await a.ok('GET', `invoices/${iid}/versions`)).some((v) => 'cost_cents' in v.data.lines[0]));
+  await few.no(403, 'POST', `invoices/${iid}/void`, {}); await few.no(403, 'GET', `activity?ref=${pid}`); await few.ok('GET', `activity?ref=${iid}`);
+  await (await join('stores')).no(403, 'GET', `invoices/${iid}/versions`);
+
   await a.ok('POST', `invoices/${iid}/void`, {}); st = await stock();
   assert.deepEqual([st['senorita|whitehl|30'], st['senorita|whitesl|32'] ?? 0, st['school-socks|l|bw']], [start['senorita|whitehl|30'], 0, 240]);
   i = await s.ok('GET', `invoices/${iid}`); await refused(409, cells);
@@ -252,7 +308,7 @@ step('costs can be filled in and corrected; returns, months and cancelled bills 
   await a.no(400, 'PUT', 'settings', { prefs: { ...was.prefs, copies: 50 } });
   assert.equal((await s.ok('GET', 'payments?method=cheque')).every((p) => p.method === 'cheque'), true);
   assert.match((await a.ok('GET', 'activity?q=cheque%20marked'))[0].detail, /123456/);
-  await s.ok('PUT', `customers/${B}`, { ...custBody, name: 'Shop B', phone: '077' }); assert.match((await s.ok('GET', `activity?ref=${B}`))[0].detail, /Phone nothing to 077/);
+  await s.ok('PUT', `customers/${B}`, { ...custBody, name: 'Shop B', phone: '077' }); await few.no(403, 'GET', `activity?ref=${B}`); assert.match((await a.ok('GET', `activity?ref=${B}`))[0].detail, /Phone nothing to 077/);
   step('phone numbers, print copies, cheque register and what-changed history');
 }
 
