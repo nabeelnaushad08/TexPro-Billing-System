@@ -13,7 +13,7 @@ function tables(t: PriceTable[]) {
   return t.map((p) => `<h3 style="margin:22px 0 6px;font-size:17px">${esc(p.name)}</h3><table style="border-collapse:collapse;width:100%;font-size:15px"><tr><th style="${td}background:#061e45"></th>${p.cols.map((c) => `<th style="${td}background:#061e45;color:#fff;text-align:right">${esc(c)}</th>`).join('')}</tr>${p.rows.map((r) => `<tr><td style="${td}font-weight:600">${esc(r.label)}</td>${r.cents.map((c) => `<td style="${td}text-align:right">${c === null ? '-' : formatMoney(c)}</td>`).join('')}</tr>`).join('')}</table>`).join('');
 }
 const priceHead = (c: Content) => `<h2 style="margin:26px 0 0;font-size:20px">Price list</h2><p style="margin:4px 0 0;color:#5d636e;font-size:14px">Rs. for one piece. Prices on ${niceDate(c.date)}.</p>`;
-const address = (c: Content) => [c.company.name, c.company.address.replace(/\n/g, ', '), c.company.phone, c.company.email].filter(Boolean).join(' | ');
+const address = (c: Content) => [c.company.name, c.company.address.replace(/\n/g, ', '), ...c.company.phones.map((p) => (p.name ? `${p.name}: ${p.number}` : p.number)), c.company.email].filter(Boolean).join(' | ');
 
 export function mailBody(c: Content, name: string, link: string) {
   // Cost prices are never written into an email. They stay on the private page, which closes after 14 days.

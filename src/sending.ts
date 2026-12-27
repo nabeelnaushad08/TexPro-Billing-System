@@ -8,7 +8,7 @@ import { WaError, advanceTemplate, pendingTemplates, sendTemplate } from './what
 import { mailBody } from './page';
 import { remind } from './push';
 import { type Audience, type PriceTable, cleanEmail, cleanPhone, nextTime, personal, priceTables } from '../shared/campaign';
-import { today, addDays } from '../shared/calc';
+import { addDays, companyOf, printedCompany, today } from '../shared/calc';
 import type { Company } from '../shared/types';
 
 export interface Content { message: string; subject: string; media_id: string | null; prices: 'none' | 'selling' | 'cost'; tables: PriceTable[]; date: string; company: Company; origin: string; expires: number }
@@ -38,7 +38,7 @@ export async function people(env: AppEnv, a: Audience): Promise<{ list: Person[]
 
 export async function content(env: AppEnv, c: any): Promise<Content> {
   const [prods, company] = await Promise.all([c.prices === 'none' ? [] : products(env), one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'company'`)]);
-  return { message: c.message, subject: c.subject, media_id: c.media_id, prices: c.prices, tables: priceTables(prods, c.prices, JSON.parse(c.products)), date: today(), company: JSON.parse(company!.value), origin: c.origin, expires: Date.now() + (c.prices === 'cost' ? 14 : 90) * 864e5 };
+  return { message: c.message, subject: c.subject, media_id: c.media_id, prices: c.prices, tables: priceTables(prods, c.prices, JSON.parse(c.products)), date: today(), company: printedCompany(companyOf(JSON.parse(company!.value))), origin: c.origin, expires: Date.now() + (c.prices === 'cost' ? 14 : 90) * 864e5 };
 }
 
 async function begin(env: AppEnv, c: any, now: number) {

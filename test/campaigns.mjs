@@ -21,6 +21,7 @@ try {
   await a.ok('PUT', `customers/${c2}`, { ...party, name: 'Shop Two', town: 'Galle', phone: '0770000002', email: 'two@example.com' });
   await a.ok('PUT', `customers/${c3}`, { ...party, name: 'Zed, same number', town: 'Galle', phone: '+94770000002' });
   await a.ok('PUT', `customers/${c4}`, { ...party, name: 'Hidden', town: 'Galle', phone: '0770000004', active: 0 });
+  const co = (await a.ok('GET', 'bootstrap')).company; await a.ok('PUT', 'settings', { company: { ...co, phones: [{ name: 'Office', number: '011 000 0000', show: true }, { name: 'Private', number: '077 999 9999', show: false }] } });
   const P = Object.fromEntries((await a.ok('GET', 'bootstrap')).products.map((p) => [p.id, p]));
   await a.ok('PUT', 'products/senorita', { ...P.senorita, prices: [{ rg: 'white', cg: '30-34', price: 20000, list: 13700 }] });
   for (const [m, p] of [['GET', 'campaigns'], ['POST', 'campaigns/audience'], ['PUT', 'campaigns/x'], ['PUT', 'connections/mail'], ['GET', 'contact-lists/x'], ['POST', 'opt-outs'], ['POST', 'campaign-media'], ['POST', 'campaign-sends/x']]) await s.no(403, /owner/, m, p);
@@ -56,8 +57,9 @@ try {
   let d = await get(e1); assert.equal(d.status, 'done'); assert.equal(d.runs[0].status, 'done'); assert(d.sends.every((q) => q.status === 'sent'));
   step('email goes out by itself, once each even when two rounds overlap, with the selling price list');
 
+  assert(m1.html.includes('Office: 011 000 0000') && !m1.html.includes('077 999 9999')); // only the phone numbers the owner shows on papers
   const link = m1.head.match(/List-Unsubscribe: <([^>]+)>/)[1], pg = link.replace('/stop', ''), page = async (u, o) => { const r = await fetch(u, { redirect: 'manual', ...o }); return { status: r.status, t: await r.text() }; };
-  let h = await page(pg); assert(h.t.includes('200') && h.t.includes('Stop these messages') && !h.t.includes('137'));
+  let h = await page(pg); assert(h.t.includes('200') && h.t.includes('Stop these messages') && h.t.includes('Office: 011 000 0000') && !h.t.includes('077 999 9999') && !h.t.includes('137'));
   assert.equal((await page(link)).status, 302); assert.deepEqual(await count({}), [2, 2, 2]);
   await page(link, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
   assert.deepEqual(await count({}), [1, 1, 1]); assert.equal((await page(`${base}/c/${'0'.repeat(32)}`)).status, 404);
