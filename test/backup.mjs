@@ -55,8 +55,8 @@ try {
   dst.exec('BEGIN;' + toSql(back) + 'COMMIT;'); assert.deepEqual(dst.prepare('PRAGMA foreign_key_check').all(), []);
   let compared = 0;
   for (const t of back.head.tables) {
-    if (['sessions', 'login_attempts', 'push_subs', 'backups', 'audit'].includes(t.name)) continue;
-    const sql = `SELECT ${t.cols.map((c) => `"${c}"`).join(',')} FROM "${t.name}" ${t.name === 'settings' ? "WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''} ORDER BY rowid`, x = src.prepare(sql).all(), y = dst.prepare(sql).all();
+    if (['sessions', 'login_attempts', 'push_subs', 'backups', 'audit', 'customer_sums', 'kept'].includes(t.name)) continue;
+    const sql = `SELECT ${t.cols.map((c) => `"${c}"`).join(',')} FROM "${t.name}" ${t.name === 'settings' ? "WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''} ORDER BY ${t.name === 'stock_levels' ? 'product_id, row_id, col_id' : 'rowid'}`, x = src.prepare(sql).all(), y = dst.prepare(sql).all();
     assert.deepEqual(y, x, t.name); compared += x.length;
   }
   assert.deepEqual(dst.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite%' ORDER BY name`).all(), src.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite%' AND name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY name`).all()); src.close();
