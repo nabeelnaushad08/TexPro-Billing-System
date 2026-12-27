@@ -72,3 +72,5 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
 Pushing to GitHub does not deploy. The first owner sign-in needs the `SETUP_CODE` secret (`npx wrangler secret put SETUP_CODE`), which stops working once an owner exists.
 
 Campaigns need one more secret, `CAMPAIGN_KEY`, a long random value that locks the saved email and WhatsApp keys. If it is lost or changed, connect both again under Campaigns, Connections. Those keys and the campaign pictures are not in the backup file. `TEST_SMTP` and `TEST_GRAPH` belong only on test servers.
+
+Cloudflare's free plan allows 100,000 written rows a day for the whole account, and each index counts as one more. Restoring a backup writes about two for every row in it, so never test a restore at Cloudflare with large data. `npm run test:backup` does the same on this computer.
