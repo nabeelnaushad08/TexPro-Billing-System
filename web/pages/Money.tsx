@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { daysBetween, formatMoney, niceDate, today } from '../../shared/calc';
 import type { ChequeStatus, Payment } from '../../shared/types';
 import type { Perm } from '../../shared/access';
 import { newId, post, put } from '../api';
 import { methodName, receiptDoc } from '../docs';
-import { Share } from '../Share';
+import { Share, useCopies } from '../Share';
 import { A, Loading, useLoad, useStore } from '../store';
 import { Badge, csv, CustomerPick, Do, F, isBad, Modal, MoneyIn, Rs, Tabs, Text } from '../ui';
 
@@ -45,10 +45,11 @@ export function ChequeActions({ p, done }: { p: Payment; done: () => void }) {
 const sides = (can: (...p: Perm[]) => boolean, a: string, b: string): ['in' | 'out', string][] => [...(can('payments.view') ? [['in', a] as ['in', string]] : []), ...(can('suppliers.money') ? [['out', b] as ['out', string]] : [])];
 
 export function Cheques() {
-  const l = useLoad<Payment[]>('payments'), { can } = useStore(), [tab, setTab] = useState<'in' | 'out'>(can('payments.view') ? 'in' : 'out'), now = today();
+  const l = useLoad<Payment[]>('payments?method=cheque'), { can } = useStore(), [tab, setTab] = useState<'in' | 'out' | 'all'>(can('payments.view') ? 'in' : 'out'), now = today();
   return <>
-    <div className="head"><h1 className="grow">Cheques</h1></div><Tabs v={tab} set={setTab} opts={sides(can, 'From customers', 'Given to suppliers')} />
+    <div className="head"><h1 className="grow">Cheques</h1></div><Tabs v={tab} set={setTab} opts={[...sides(can, 'From customers', 'Given to suppliers'), ['all', 'All cheques']]} />
     <Loading of={l}>{() => {
+      if (tab === 'all') return <ChequeBook rows={l.data!} />;
       const all = l.data!.filter((p) => p.method === 'cheque' && !p.void && p.direction === tab).sort((a, b) => a.cheque_date!.localeCompare(b.cheque_date!)), hand = all.filter((p) => p.cheque_status === 'in_hand');
       const groups: [string, Payment[]][] = tab === 'in' ? [['Bank these now', hand.filter((p) => p.cheque_date! <= now)], ['Coming up', hand.filter((p) => p.cheque_date! > now)], ['Banked, waiting to pass', all.filter((p) => p.cheque_status === 'deposited')], ['Returned', all.filter((p) => p.cheque_status === 'bounced').reverse()], ['Passed', all.filter((p) => p.cheque_status === 'cleared').reverse().slice(0, 100)]]
         : [['Due now', hand.filter((p) => p.cheque_date! <= now)], ['Coming up', hand.filter((p) => p.cheque_date! > now)], ['Returned', all.filter((p) => p.cheque_status === 'bounced').reverse()], ['Passed', all.filter((p) => p.cheque_status === 'cleared').reverse().slice(0, 100)]];
@@ -59,10 +60,31 @@ export function Cheques() {
   </>;
 }
 
+/** Every cheque there has ever been, with what happened to it. */
+function ChequeBook({ rows }: { rows: Payment[] }) {
+  const [find, setFind] = useState(''), [show, setShow] = useState('all'), [see, setSee] = useState<Payment | null>(null);
+  const state = (p: Payment) => (p.void ? 'Removed' : p.direction === 'out' && p.cheque_status === 'in_hand' ? 'Given' : CHEQUE[p.cheque_status!][0]);
+  const list = rows.filter((p) => `${p.cheque_no} ${p.bank} ${p.party_name} ${p.number} ${p.invoice_number ?? ''}`.toLowerCase().includes(find.toLowerCase()) && (show === 'all' || (show === 'void' ? p.void : !p.void && p.cheque_status === show)));
+  return <><div className="row" style={{ marginBottom: 14 }}><div style={{ width: 260 }}><Text v={find} set={setFind} placeholder="Find number, name or bank" aria-label="Find cheque" /></div><select className="in" style={{ width: 'auto' }} aria-label="Show" value={show} onChange={(e) => setShow(e.target.value)}><option value="all">All</option><option value="in_hand">In hand or given</option><option value="deposited">Banked</option><option value="cleared">Passed</option><option value="bounced">Returned</option><option value="void">Removed</option></select>
+    <button className="btn" onClick={() => csv('Cheques', [['Cheque', 'Bank', 'Date on cheque', 'Rs', 'From or to', 'Name', 'Received or given', 'Status', 'Status date', 'Payment no', 'For bill', 'Note'], ...list.map((p) => [p.cheque_no ?? '', p.bank ?? '', p.cheque_date ?? '', p.amount_cents / 100, p.direction === 'in' ? 'From' : 'To', p.party_name ?? '', p.date, state(p), p.status_date ?? '', p.number, p.invoice_number ?? '', p.notes])])}>Save for Excel</button></div>
+    {list.length ? <div className="panel flush scroll"><table className="table cards"><thead><tr><th>Cheque</th><th>Name</th><th>Date on cheque</th><th className="num">Amount</th><th>Status</th></tr></thead><tbody>{list.slice(0, 500).map((p) => <tr key={p.id} className={p.void ? 'off' : ''}><td><button className="link" onClick={() => setSee(p)}>{p.cheque_no}</button> <span className="muted small">{p.bank}</span></td><td className="strong">{p.direction === 'out' && <span className="muted small">To </span>}{p.party_name}</td><td className="nowrap">{niceDate(p.cheque_date)}</td><td className="num strong">{formatMoney(p.amount_cents)}</td><td className="nowrap">{p.void ? <Badge c="red">Removed</Badge> : <ChequeBadge p={p} />} <span className="muted small">{niceDate(p.status_date)}</span></td></tr>)}</tbody></table>{list.length > 500 && <p className="muted" style={{ padding: 14 }}>Showing 500 of {list.length}. Type in the box above to find others. The Excel file has them all.</p>}</div> : <div className="panel empty"><p>No cheques match.</p></div>}
+    {see && <PaymentView p={see} close={() => setSee(null)} />}</>;
+}
+
+/** One payment or cheque with everything that was ever done to it. */
+export function PaymentView({ p, close }: { p: Payment; close: () => void }) {
+  const { boot } = useStore(), copies = useCopies(), log = useLoad<any[]>('activity?ref=' + p.id), who = p.customer_id ? boot.customers.find((c) => c.id === p.customer_id) : boot.suppliers.find((s) => s.id === p.supplier_id);
+  if (!who) return null;
+  return <Modal title={p.number} close={close} wide><p style={{ marginBottom: 14 }}>{who.name}: Rs {formatMoney(p.amount_cents)}, {methodName(p.method).toLowerCase()}{p.cheque_no && ` ${p.cheque_no}${p.bank ? `, ${p.bank}` : ''}, dated ${niceDate(p.cheque_date)}`}, {p.direction === 'in' ? 'received' : 'given'} {niceDate(p.date)}. {p.notes}</p>
+    {p.void ? <p className="note red">This payment was removed.</p> : <Share kind="bill" copies={copies} doc={() => receiptDoc(p, boot.company, who, null)} phone={who.whatsapp || who.phone} email={who.email} message={`${p.number}: Rs ${formatMoney(p.amount_cents)}, ${niceDate(p.date)}.`} />}
+    {!!log.data?.length && <><h3 style={{ margin: '18px 0 8px' }}>History</h3><History rows={log.data} /></>}</Modal>;
+}
+export const History = ({ rows, more }: { rows: any[]; more?: (x: any) => ReactNode }) => <div className="stack small">{rows.map((x) => <div key={x.id}>{x.action} <span className="muted">{x.detail && `${x.detail}, `}{x.user_name}, {new Date(x.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span>{more?.(x)}</div>)}</div>;
+
 export function PaymentTable({ rows, done, party = true }: { rows: Payment[]; done: () => void; party?: boolean }) {
-  const { boot, can } = useStore(), [see, setSee] = useState<Payment | null>(null), who = see && (see.customer_id ? boot.customers.find((c) => c.id === see.customer_id) : boot.suppliers.find((s) => s.id === see.supplier_id));
+  const { can } = useStore(), [see, setSee] = useState<Payment | null>(null);
   return <><table className="table cards"><thead><tr><th>No</th>{party && <th>Name</th>}<th>Date</th><th>How</th><th className="num">Amount</th><th /></tr></thead><tbody>{rows.map((p) => <tr key={p.id} className={p.void ? 'off' : ''}><td><button className="link" onClick={() => setSee(p)}>{p.number}</button></td>{party && <td className="strong">{p.party_name}</td>}<td className="nowrap">{niceDate(p.date)}</td><td>{methodName(p.method)} {p.cheque_no} <ChequeBadge p={p} />{p.invoice_number && <span className="muted small"> for {p.invoice_number}</span>}</td><td className="num strong">{formatMoney(p.amount_cents)}</td><td className="num">{!p.void && can('payments.remove') && <Do className="btn sm danger" ask={`Remove payment ${p.number} of Rs ${formatMoney(p.amount_cents)}? The balance goes up again.`} act={async () => { await post(`payments/${p.id}/void`, {}); done(); }}>Remove</Do>}</td></tr>)}</tbody></table>
-    {see && who && <Modal title={see.number} close={() => setSee(null)} wide><p style={{ marginBottom: 14 }}>{who.name}: Rs {formatMoney(see.amount_cents)}, {methodName(see.method).toLowerCase()}, {niceDate(see.date)}. {see.notes}</p>{see.void ? <p className="note red">This payment was removed.</p> : <Share kind="bill" doc={() => receiptDoc(see, boot.company, who, null)} phone={who.whatsapp || who.phone} email={who.email} message={`${see.number}: Rs ${formatMoney(see.amount_cents)}, ${niceDate(see.date)}.`} />}</Modal>}</>;
+    {see && <PaymentView p={see} close={() => setSee(null)} />}</>;
 }
 export function Payments() {
   const l = useLoad<Payment[]>('payments'), { can } = useStore(), [tab, setTab] = useState<'in' | 'out'>(can('payments.view') ? 'in' : 'out'), [add, setAdd] = useState(false);

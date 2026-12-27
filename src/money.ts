@@ -5,11 +5,12 @@ import { customerLedgers, supplierLedgers } from './ledger';
 import { backupTrouble } from './backup';
 import type { Alert, User } from '../shared/types';
 
+/** ?method=cheque gives every cheque ever, so an old one never drops off the list. */
 export const listPayments = (c: Ctx) => all(c.env, `
   SELECT p.*, coalesce(c.name, s.name) party_name, i.number invoice_number FROM payments p
   LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN invoices i ON i.id = p.invoice_id
-  WHERE (p.direction = 'in' AND ?1) OR (p.direction = 'out' AND ?2)
-  ORDER BY p.date DESC, p.created_at DESC LIMIT 3000`, can(c, 'payments.view') ? 1 : 0, can(c, 'suppliers.money') ? 1 : 0);
+  WHERE ((p.direction = 'in' AND ?1) OR (p.direction = 'out' AND ?2)) ${c.url.searchParams.get('method') === 'cheque' ? `AND p.method = 'cheque'` : ''}
+  ORDER BY p.date DESC, p.created_at DESC LIMIT ${c.url.searchParams.get('method') === 'cheque' ? 50000 : 3000}`, can(c, 'payments.view') ? 1 : 0, can(c, 'suppliers.money') ? 1 : 0);
 
 export async function savePayment(c: Ctx) {
   const b = c.body, pid = id(c.params[0]), dir = oneOf(b.direction, ['in', 'out'] as const, 'Direction');
@@ -25,22 +26,25 @@ export async function savePayment(c: Ctx) {
       cheque ? str(b.cheque_no, 'Cheque number', 40, true) : null, cheque || method === 'bank' ? str(b.bank, 'Bank', 80) : null, cheque ? date(b.cheque_date, 'Cheque date') : null,
       cheque ? 'in_hand' : null, cheque ? date(b.date, 'Date') : null, str(b.notes, 'Notes', 500), c.user.id),
     bump(c.env, key),
-    audit(c, dir === 'in' ? 'Received payment' : 'Paid supplier', formatMoney(amount), pid),
+    audit(c, dir === 'in' ? 'Received payment' : 'Paid supplier', formatMoney(amount) + (cheque ? `, cheque ${b.cheque_no} dated ${niceDate(b.cheque_date as string)}` : ''), pid),
   ]);
   return one(c.env, 'SELECT * FROM payments WHERE id = ?', pid);
 }
 export async function voidPayment(c: Ctx) {
   const pid = id(c.params[0]);
-  await save(c.env, [stmt(c.env, 'UPDATE payments SET void = 1 WHERE id = ?', pid), audit(c, 'Removed payment', str(c.body.reason, 'Reason', 300), pid)]);
+  const p = await one(c.env, 'SELECT number, amount_cents, cheque_no FROM payments WHERE id = ?', pid);
+  if (!p) throw new HttpError(404, 'Payment not found');
+  await save(c.env, [stmt(c.env, 'UPDATE payments SET void = 1 WHERE id = ?', pid), audit(c, 'Removed payment', [`${p.number}, ${formatMoney(p.amount_cents)}`, p.cheque_no && `cheque ${p.cheque_no}`, str(c.body.reason, 'Reason', 300)].filter(Boolean).join(', '), pid)]);
   return { ok: true };
 }
+const CHEQUE: Record<string, string> = { in_hand: 'in hand', deposited: 'banked', cleared: 'passed', bounced: 'returned' };
 export async function chequeStatus(c: Ctx) {
   const pid = id(c.params[0]), to = oneOf(c.body.status, ['in_hand', 'deposited', 'cleared', 'bounced'] as const, 'Status');
-  const was = await one(c.env, 'SELECT direction FROM payments WHERE id = ?', pid);
-  if (was) need(c, was.direction === 'in' ? 'payments.edit' : 'suppliers.money');
+  const p = await one(c.env, 'SELECT direction, cheque_no, amount_cents, cheque_status FROM payments WHERE id = ?', pid);
+  if (p) need(c, p.direction === 'in' ? 'payments.edit' : 'suppliers.money');
   const r = await c.env.DB.batch([
     stmt(c.env, `UPDATE payments SET cheque_status = ?, status_date = ? WHERE id = ? AND method = 'cheque' AND void = 0`, to, today(), pid),
-    audit(c, 'Cheque marked ' + to.replace('_', ' '), '', pid),
+    audit(c, 'Cheque marked ' + CHEQUE[to], p ? `Cheque ${p.cheque_no}, ${formatMoney(p.amount_cents)}, was ${CHEQUE[p.cheque_status]}` : '', pid),
   ]);
   if (!r[0].meta.changes) throw new HttpError(404, 'Cheque not found');
   return { ok: true };
@@ -84,7 +88,7 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
   const now = today();
   const prefs = JSON.parse((await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'prefs'`))?.value ?? '{}');
   const ahead = addDays(now, prefs.chequeDays ?? 3);
-  const [cheques, orders, names, ledgers, low] = await Promise.all([
+  const [cheques, orders, names, ledgers, low, hand, stuck] = await Promise.all([
     all(env, `SELECT p.id, p.direction, p.cheque_no, p.bank, p.cheque_date, p.amount_cents, coalesce(c.name, s.name) name FROM payments p
       LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id
       WHERE p.method = 'cheque' AND p.void = 0 AND p.cheque_status = 'in_hand' AND p.cheque_date <= ? ORDER BY p.cheque_date`, ahead),
@@ -94,6 +98,10 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     customerLedgers(env),
     all(env, `SELECT p.id, p.name, count(*) n FROM (SELECT product_id, sum(pcs) pcs FROM stock_moves GROUP BY product_id, row_id, col_id) m
       JOIN products p ON p.id = m.product_id WHERE p.active = 1 AND p.low_pcs > 0 AND m.pcs <= p.low_pcs GROUP BY p.id`),
+    all(env, `SELECT c.id, c.name, c.prices, count(*) n FROM campaign_sends s JOIN campaign_runs r ON r.id = s.run_id JOIN campaigns c ON c.id = r.campaign_id WHERE s.status = 'hand' AND r.status = 'sending' GROUP BY c.id`),
+    all(env, `SELECT c.id, c.name, c.prices, r.problem FROM campaign_runs r JOIN campaigns c ON c.id = r.campaign_id WHERE r.status = 'sending' AND r.problem <> ''
+      UNION SELECT c.id, c.name, c.prices, c.problem FROM campaigns c WHERE c.problem <> '' AND c.status IN ('scheduled','done') AND c.send_at > ?
+      UNION SELECT c.id, c.name, c.prices, t.reason FROM campaigns c JOIN wa_templates t ON t.name = c.wa_template WHERE t.state = 'rejected' AND (c.status = 'scheduled' OR EXISTS (SELECT 1 FROM campaign_runs r WHERE r.campaign_id = c.id AND r.status = 'sending'))`, Date.now() - 7 * 864e5),
   ]);
   const trouble = await backupTrouble(env);
   const out: Alert[] = cheques.map((q) => ({
@@ -114,6 +122,8 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     if (late.length) out.push({ need: ['customers.money'], kind: 'overdue', level: 'soon', link: `/customers/${cid}`, amount: late.reduce((a, b) => a + b.total - l.paid.get(b.id)!, 0), text: `Collect from ${name.get(cid)}`, detail: `${late.length} ${late.length === 1 ? 'bill' : 'bills'} past the due date` });
   }
   for (const p of low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${p.n} ${p.n === 1 ? 'size' : 'sizes'} at or under the low level` });
+  for (const h of hand) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });
+  for (const h of stuck) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `${h.name} needs you`, detail: h.problem });
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'now' ? -1 : 1));
 }
 

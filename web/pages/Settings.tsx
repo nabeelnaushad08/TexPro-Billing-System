@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { today } from '../../shared/calc';
-import type { Paper } from '../../shared/types';
+import type { Company, CompanyPart, Paper } from '../../shared/types';
 import { get, newId, passwordKey, post, put } from '../api';
 import { BackupPanel } from './Backup';
 import { People } from './People';
 import { billDoc } from '../docs';
 import { print } from '../print';
+import { Preview } from '../Share';
 import { Loading, useLoad, useRoute, useStore } from '../store';
 import { blankCustomer, Check, Do, F, isBad, save, Tabs, Text, WholeIn } from '../ui';
 
@@ -17,11 +18,21 @@ export function Settings() {
   return <><div className="head"><h1>Settings</h1></div><Tabs v={tab} set={setTab} opts={shown} />
     {tab === 'company' && edit && <CompanyTab />}{tab === 'bills' && edit && <BillsTab />}{tab === 'print' && <PrintTab />}{tab === 'reminders' && <RemindTab />}{tab === 'users' && owner && <People />}{tab === 'me' && <MeTab />}{tab === 'data' && can('activity.view') && <DataTab />}</>;
 }
+const sampleBill = (company: Company) => billDoc({ id: '', number: 'TEST', type_key: '', title: 'TEST PRINT', show_company: 1, customer_id: '', order_id: null, date: today(), due_date: null, discount_mode: 'percent', discount_value: 1000, discount_show: 'full', gross_cents: 0, discount_cents: 0, total_cents: 0, notes: '', void: 0, version: 1, lines: [{ sheet_id: null, product_id: null, row_group: null, col_group: null, description: 'Sample item White 30/32/34', unit_label: 'Doz', unit_pcs: 12, pcs: 66, rate_cents: 10000, discountable: 1 }] }, company, blankCustomer('Test customer'));
+
 function CompanyTab() {
-  const { boot, reload } = useStore(), [c, set] = useState(boot.company), up = (x: Partial<typeof c>) => set({ ...c, ...x });
-  return <div className="panel stack"><p className="muted">Printed on company bills, receipts, statements and order sheets.</p><div className="cols"><F label="Company name"><Text v={c.name} set={(name) => up({ name })} /></F><F label="Phone"><Text v={c.phone} set={(phone) => up({ phone })} /></F><F label="Email"><Text v={c.email} set={(email) => up({ email })} /></F><F label="Registration number"><Text v={c.reg} set={(reg) => up({ reg })} /></F></div>
-    <F label="Address"><textarea className="in" value={c.address} onChange={(e) => up({ address: e.target.value })} /></F><F label="Bank details to print on company bills" hint="Leave empty to print none"><textarea className="in" value={c.bank} onChange={(e) => up({ bank: e.target.value })} /></F><F label="Line at the bottom of the bill"><Text v={c.footer} set={(footer) => up({ footer })} placeholder="Thank you for your business" /></F>
-    <div className="row end"><Do className="btn main-btn" done="Company details saved" act={async () => { await put('settings', { company: c }); await reload(); }}>Save company</Do></div></div>;
+  const { boot, reload } = useStore(), [c, set] = useState(() => ({ ...boot.company, phones: boot.company.phones.length ? boot.company.phones : [{ name: '', number: '', show: true }] })), up = (x: Partial<typeof c>) => set({ ...c, ...x });
+  const phone = (i: number, x: Partial<Company['phones'][number]>) => up({ phones: c.phones.map((p, k) => (k === i ? { ...p, ...x } : p)) });
+  const show = (k: CompanyPart, what: string) => <Check on={!c.hide.includes(k)} set={(v) => up({ hide: v ? c.hide.filter((x) => x !== k) : [...c.hide, k] })}>Print {what}</Check>;
+  const doc = useMemo(() => sampleBill(c), [c]);
+  return <div className="panel stack"><p className="muted">Printed on company bills, receipts, statements and order sheets.</p><div className="cols"><F label="Company name"><Text v={c.name} set={(name) => up({ name })} /></F><div style={{ alignSelf: 'end' }}>{show('logo', 'the logo')}</div></div>
+    <h3>Phone numbers</h3><p className="muted small">Add as many as you need, such as the owner and the manager. Only the ticked ones are printed.</p>
+    {c.phones.map((p, i) => <div className="row" key={i}><div style={{ width: 170 }}><Text v={p.name} set={(name) => phone(i, { name })} aria-label={`Whose number ${i + 1}`} placeholder="Owner, Manager" maxLength={40} /></div><div style={{ width: 210 }}><Text v={p.number} set={(number) => phone(i, { number })} aria-label={`Phone number ${i + 1}`} placeholder="Phone number" inputMode="tel" maxLength={40} /></div><Check on={p.show} set={(v) => phone(i, { show: v })}>Print it</Check><button type="button" className="x" aria-label={`Remove phone number ${i + 1}`} onClick={() => up({ phones: c.phones.filter((_, k) => k !== i) })}>×</button></div>)}
+    <div><button type="button" className="btn" onClick={() => up({ phones: [...c.phones, { name: '', number: '', show: true }] })}>+ Add a phone number</button></div>
+    <div className="cols"><div><F label="Email"><Text v={c.email} set={(email) => up({ email })} /></F>{show('email', 'the email')}</div><div><F label="Registration number"><Text v={c.reg} set={(reg) => up({ reg })} /></F>{show('reg', 'the registration number')}</div></div>
+    <div><F label="Address"><textarea className="in" value={c.address} onChange={(e) => up({ address: e.target.value })} /></F>{show('address', 'the address')}</div><div><F label="Bank details"><textarea className="in" value={c.bank} onChange={(e) => up({ bank: e.target.value })} /></F>{show('bank', 'the bank details')}</div><div><F label="Line at the bottom of the bill"><Text v={c.footer} set={(footer) => up({ footer })} placeholder="Thank you for your business" /></F>{show('footer', 'this line')}</div>
+    <div className="row end"><Do className="btn main-btn" done="Company details saved" act={async () => { await put('settings', { company: { ...c, phones: c.phones.filter((p) => p.number.trim()) } }); await reload(); }}>Save company</Do></div>
+    <h3>How it will print</h3><Preview doc={doc} kind="bill" /></div>;
 }
 function BillsTab() {
   const { boot, reload } = useStore(), [t, setT] = useState(boot.billTypes), [n, setN] = useState(boot.counters), [u, setU] = useState(boot.units), upT = (k: string, c: object) => setT(t.map((x) => (x.key === k ? { ...x, ...c } : x)));
@@ -33,11 +44,12 @@ function BillsTab() {
     <div className="row end"><Do className="btn main-btn" done="Bills and numbers saved" act={async () => { if (isBad(...t.map((x) => x.next), ...n.map((x) => x.next), ...u.map((x) => x.pcs))) throw new Error('Correct the box marked red'); await put('settings', { billTypes: t, counters: n, units: u }); await reload(); }}>Save bills and numbers</Do></div></>;
 }
 function PrintTab() {
-  const { boot, reload, can, toast } = useStore(), owner = can('settings.edit'), [p, setP] = useState<Paper>(boot.prefs.billPaper);
-  const sample = () => billDoc({ id: '', number: 'TEST', type_key: '', title: 'TEST PRINT', show_company: 1, customer_id: '', order_id: null, date: today(), due_date: null, discount_mode: 'percent', discount_value: 1000, discount_show: 'full', gross_cents: 0, discount_cents: 0, total_cents: 0, notes: '', void: 0, version: 1, lines: [{ sheet_id: null, product_id: null, row_group: null, col_group: null, description: 'Sample item White 30/32/34', unit_label: 'Doz', unit_pcs: 12, pcs: 66, rate_cents: 10000, discountable: 1 }] }, boot.company, blankCustomer('Test customer'));
+  const { boot, reload, can, toast } = useStore(), owner = can('settings.edit'), [p, setP] = useState<Paper>(boot.prefs.billPaper), [on, setOn] = useState(!!boot.prefs.copiesOn), [n, setN] = useState(boot.prefs.copies ?? 2);
   const cmd = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --user-data-dir="%LOCALAPPDATA%\\TexProPrint" --kiosk-printing --app=${location.origin}`;
   return <><section className="panel stack"><h2>Paper</h2><p>Works with any printer this computer or phone can already print to: cable, Wi-Fi or Bluetooth, page or thermal roll. Choose the paper size and press Print.</p>
-    <div className="row"><select className="in" style={{ width: 'auto' }} aria-label="Paper for bills" value={p} onChange={(e) => setP(e.target.value as Paper)}><option value="A4">A4 page</option><option value="A5">A5 page</option><option value="80">80 mm thermal roll</option><option value="58">58 mm thermal roll</option></select><Do act={() => print(sample(), p)}>Print a test</Do>{owner && <Do className="btn main-btn" done="Saved as the usual paper for bills" act={async () => { await put('settings', { prefs: { ...boot.prefs, billPaper: p } }); await reload(); }}>Use this for bills</Do>}</div></section>
+    <div className="row"><select className="in" style={{ width: 'auto' }} aria-label="Paper for bills" value={p} onChange={(e) => setP(e.target.value as Paper)}><option value="A4">A4 page</option><option value="A5">A5 page</option><option value="80">80 mm thermal roll</option><option value="58">58 mm thermal roll</option></select><Do act={() => print(sampleBill(boot.company), p, on ? n : 1)}>Print a test</Do>{owner && <Do className="btn main-btn" done="Saved as the usual paper for bills" act={async () => { await put('settings', { prefs: { ...boot.prefs, billPaper: p } }); await reload(); }}>Use this for bills</Do>}</div></section>
+    {owner && <section className="panel stack"><h2>Copies</h2><p>Print more than one of the same bill each time you press Print: one for the customer and one to keep. This works for bills and payment receipts, on pages and on rolls. PDFs are always one copy.</p>
+      <div className="row"><Check on={on} set={setOn}>Print extra copies</Check><select className="in" style={{ width: 'auto' }} aria-label="Copies each time" disabled={!on} value={n} onChange={(e) => setN(Number(e.target.value))}>{[2, 3, 4, 5].map((x) => <option key={x} value={x}>{x} copies</option>)}</select><Do className="btn main-btn" done={on ? `Every bill now prints ${n} copies` : 'Every bill now prints one copy'} act={async () => { await put('settings', { prefs: { ...boot.prefs, copiesOn: on, copies: n } }); await reload(); }}>Save copies</Do></div></section>}
     <section className="panel stack"><h2>Print with one click, with no print window</h2><p>Browsers show a print window by default, and a website is not allowed to turn that off. On a Windows computer you can open the system from a special Chrome shortcut that prints straight to the default printer.</p>
       <ol style={{ margin: 0, paddingLeft: 22 }}><li>In Windows Settings, make your bill printer the default printer.</li><li>Right-click the desktop, choose New, then Shortcut.</li><li>Paste the line below as the location, and name it TexPro.</li><li>Open the system from that shortcut and sign in once.</li></ol>
       <textarea className="in" readOnly value={cmd} onFocus={(e) => e.target.select()} aria-label="Shortcut line" /><div><Do act={async () => { await navigator.clipboard.writeText(cmd); toast('Copied'); }}>Copy the line</Do></div></section></>;
@@ -61,7 +73,8 @@ function MeTab() {
     <div><Do className="btn main-btn" done="Password changed. Other devices are signed out." act={async () => { if (f.a.length < 10) throw new Error('Use at least 10 characters for the password'); if (f.a !== f.b) throw new Error('The two new passwords are not the same'); await post('password', { old: await passwordKey(boot.user.username, f.old), key: await passwordKey(boot.user.username, f.a) }); set({ old: '', a: '', b: '' }); }}>Change password</Do></div></form>;
 }
 function DataTab() {
-  const l = useLoad<any[]>('activity'), { owner } = useStore();
+  const { owner } = useStore(), [find, setFind] = useState(''), [q, setQ] = useState(''), [more, setMore] = useState<any[]>([]), l = useLoad<any[]>('activity?q=' + encodeURIComponent(q)), rows = [...(l.data ?? []), ...more];
+  useEffect(() => { const t = setTimeout(() => { setMore([]); setQ(find.trim()); }, 300); return () => clearTimeout(t); }, [find]);
   return <>{owner && <BackupPanel />}
-    <section className="panel flush"><h2>What was done</h2><Loading of={l}>{() => <div className="scroll"><table className="table"><tbody>{l.data!.map((a) => <tr key={a.id}><td className="nowrap muted">{new Date(a.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</td><td>{a.user_name}</td><td className="strong">{a.action}</td><td>{a.detail}</td></tr>)}</tbody></table></div>}</Loading></section></>;
+    <section className="panel flush"><h2>What was done</h2><div style={{ padding: '12px 18px', maxWidth: 340 }}><Text v={find} set={setFind} placeholder="Find a name, number or word" aria-label="Find in history" maxLength={60} /></div><Loading of={l}>{() => <div className="scroll"><table className="table"><tbody>{rows.map((a) => <tr key={a.id}><td className="nowrap muted">{new Date(a.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</td><td>{a.user_name}</td><td className="strong">{a.action}</td><td>{a.detail}</td></tr>)}</tbody></table>{rows.length > 0 && rows.length % 200 === 0 && <p style={{ padding: 14 }}><Do act={async () => { const x = await get<any[]>(`activity?q=${encodeURIComponent(q)}&before=${rows[rows.length - 1].id}`); setMore([...more, ...x]); }}>Show older</Do></p>}</div>}</Loading></section></>;
 }

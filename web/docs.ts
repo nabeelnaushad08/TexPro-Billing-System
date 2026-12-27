@@ -1,4 +1,4 @@
-import { calcInvoice, formatMoney, formatPercent, formatQty, found, niceDate, summarise } from '../shared/calc';
+import { calcInvoice, formatMoney, formatPercent, formatQty, found, niceDate, printedCompany, summarise } from '../shared/calc';
 import type { Company, Customer, Invoice, Order, Party, Payment, Product, Sheet } from '../shared/types';
 import type { Block, Doc } from './print';
 
@@ -11,7 +11,8 @@ export function unitTotals(lines: { unit_label: string; unit_pcs: number; pcs: n
   return [...m.values()].map((e) => `${formatQty(e.n, e.u)} ${e.l}`).join(', ');
 }
 
-export function billDoc(i: Invoice, company: Company, customer: Customer): Doc {
+export function billDoc(i: Invoice, details: Company, customer: Customer): Doc {
+  const company = printedCompany(details);
   const sum = calcInvoice(i.lines, { mode: i.discount_mode, value: i.discount_value, show: i.discount_show });
   const shown = i.discount_show !== 'hidden' && sum.discount > 0;
   const rows = i.lines.map((l, k) => {
@@ -42,8 +43,8 @@ function sheetBlock(s: Sheet, qty: (c: Sheet['cells'][number]) => number): Block
   const m = new Map(s.cells.map((c) => [`${c.r}|${c.c}`, qty(c)])), sum = summarise(s.layout, s.cells, qty), f = (n?: number) => (n ? formatQty(n, s.unit_pcs) : '');
   return { t: 'grid', title: s.title, layout: s.layout, value: (r, c) => f(m.get(`${r}|${c}`)), sum: (a, b) => f(sum.get(a, b)), total: f(sum.total) || '0', unitLabel: s.unit_label };
 }
-export function orderDoc(o: Order, company: Company, party: Party | Customer): Doc {
-  const buy = o.kind === 'supplier';
+export function orderDoc(o: Order, details: Company, party: Party | Customer): Doc {
+  const company = printedCompany(details), buy = o.kind === 'supplier';
   return {
     file: `${o.number} ${buy ? company.name : party.name}`, heading: 'ORDER', company, to: { label: buy ? 'To' : 'Dealer', lines: partyLines(party) },
     meta: [['No', o.number], ['Date', niceDate(o.date)], ...(o.due_date ? ([['Needed by', niceDate(o.due_date)]] as [string, string][]) : [])],
@@ -57,7 +58,8 @@ export const blankSheetDoc = (p: Product, unitLabel: string): Doc => ({
 });
 const METHOD = { cash: 'Cash', cheque: 'Cheque', bank: 'Bank transfer', return: 'Goods returned' };
 export const methodName = (m: Payment['method']) => METHOD[m];
-export function receiptDoc(p: Payment, company: Company, party: Party | Customer, balance: number | null): Doc {
+export function receiptDoc(p: Payment, details: Company, party: Party | Customer, balance: number | null): Doc {
+  const company = printedCompany(details);
   const rows = [{ label: 'Paid by', value: METHOD[p.method] }];
   if (p.cheque_no) rows.push({ label: 'Cheque no', value: p.cheque_no }, { label: 'Cheque date', value: niceDate(p.cheque_date) });
   if (p.bank) rows.push({ label: 'Bank', value: p.bank });
@@ -76,7 +78,8 @@ export function statementRows(opening: number, invoices: any[], payments: Paymen
   const before = all.filter((r) => from && r.date < from);
   return { start: before.reduce((a, r) => a + r.debit - r.credit, opening), rows: all.filter((r) => !from || r.date >= from) };
 }
-export function statementDoc(c: Customer, company: Company, start: number, rows: StatementRow[], today: string): Doc {
+export function statementDoc(c: Customer, details: Company, start: number, rows: StatementRow[], today: string): Doc {
+  const company = printedCompany(details);
   let bal = start;
   const body = rows.map((r) => ({ ...r, bal: (bal += r.debit - r.credit) })), m = (n: number) => (n ? formatMoney(n) : '');
   return {

@@ -1,5 +1,5 @@
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, date, flag, id, int, mustHaveChanged, need, one, oneOf, optDate, optId, save, stmt, str } from './lib';
-import { calcInvoice, summarise, today } from '../shared/calc';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, date, flag, id, int, mustHaveChanged, need, one, oneOf, optDate, optId, save, stmt, str } from './lib';
+import { calcInvoice, formatMoney, formatPercent, found, niceDate, summarise, today } from '../shared/calc';
 import { customerLedgers } from './ledger';
 import { lineCosts } from './profit';
 import type { Invoice } from '../shared/types';
@@ -15,16 +15,38 @@ export async function listInvoices(c: Ctx) {
 
 async function load(c: Ctx, iid: string): Promise<Invoice> {
   const env = c.env;
-  const [i, lines] = await Promise.all([
+  const [i, lines, payments] = await Promise.all([
     one(env, 'SELECT i.*, o.number order_number, u.name made_by FROM invoices i LEFT JOIN orders o ON o.id = i.order_id LEFT JOIN users u ON u.id = i.created_by WHERE i.id = ?', iid),
     all(env, `SELECT id, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable
       FROM invoice_lines WHERE invoice_id = ? ORDER BY sort`, iid),
+    all(env, 'SELECT id, number, date, method, amount_cents, cheque_no, cheque_status FROM payments WHERE invoice_id = ? AND void = 0 ORDER BY date, number', iid),
   ]);
   if (!i) throw new HttpError(404, 'Bill not found');
   const l = (await customerLedgers(env, i.customer_id)).get(i.customer_id)!;
-  return { ...i, lines, paid_cents: l.paid.get(iid) ?? 0, customer_balance: can(c, 'customers.money') ? l.balance : null } as Invoice;
+  return {
+    ...i, lines, payments: can(c, 'payments.view') ? payments : [], payments_n: payments.length,
+    paid_cents: l.paid.get(iid) ?? 0, customer_balance: can(c, 'customers.money') ? l.balance : null,
+  } as Invoice;
 }
 export const getInvoice = (c: Ctx) => load(c, id(c.params[0]));
+
+/** The bill as it was before each change, newest first. */
+export async function invoiceVersions(c: Ctx) {
+  const rows = await all(c.env, 'SELECT version, number, at, user_name, data FROM invoice_versions WHERE invoice_id = ? ORDER BY version DESC LIMIT 100', id(c.params[0]));
+  return rows.map((r) => {
+    const data = JSON.parse(r.data);
+    if (!can(c, 'costs.view')) for (const l of data.lines) { delete l.cost_cents; delete l.std_cents; }
+    if (!can(c, 'customers.money')) for (const k of ['opening_cents', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']) delete data.customer[k];
+    return { ...r, data };
+  });
+}
+
+/** Moves the type's next number past any that were typed onto a bill by hand, so making a bill never gets stuck on a used number. */
+const skipUsed = (env: AppEnv, type: string) => stmt(env, `UPDATE bill_types SET next = (
+  WITH RECURSIVE n(p, i) AS (SELECT prefix, next FROM bill_types WHERE key = ?1 UNION ALL SELECT p, i + 1 FROM n WHERE EXISTS (SELECT 1 FROM invoices WHERE number = p || printf('%04d', i)))
+  SELECT max(i) FROM n) WHERE key = ?1`, type);
+const NEXT = `(SELECT prefix || printf('%04d', next) FROM bill_types WHERE key = ?)`;
+const bumpType = (env: AppEnv, type: string) => stmt(env, 'UPDATE bill_types SET next = next + 1 WHERE key = ?', type);
 
 export async function saveInvoice(c: Ctx) {
   const b = c.body, iid = id(c.params[0]);
@@ -32,8 +54,7 @@ export async function saveInvoice(c: Ctx) {
   if (old?.void) throw new HttpError(409, 'This bill is cancelled');
   if (old && b.version === undefined) return load(c, iid); // the same new bill sent twice
   if (old && old.version !== b.version) throw new HttpError(409, 'Someone else changed this bill. Open it again to see the latest.');
-  const customer = id(b.customer_id, 'Customer'), orderId = old ? old.order_id : optId(b.order_id, 'Order');
-  if (old && old.customer_id !== customer) throw new HttpError(409, 'The customer of a saved bill cannot change. Cancel it and make a new one.');
+  const customer = id(b.customer_id, 'Customer'), orderId = old ? old.order_id : optId(b.order_id, 'Order'), moved = !!old && old.customer_id !== customer;
 
   const lines = arr(b.lines, 'Lines', 500).map((l) => ({
     id: optId(l.id), sheet_id: optId(l.sheet_id), product_id: optId(l.product_id, 'Product'), row_group: optId(l.row_group), col_group: optId(l.col_group),
@@ -44,22 +65,41 @@ export async function saveInvoice(c: Ctx) {
   if (!lines.length) throw new HttpError(400, 'Add at least one line');
 
   // Lines that came from order sheets must match those sheets exactly, box for box.
-  const sheetIds: string[] = old
-    ? (await all(c.env, 'SELECT sheet_id FROM invoice_sheets WHERE invoice_id = ?', iid)).map((x) => x.sheet_id)
-    : arr(b.sheet_ids ?? [], 'Sheets', 40).map((x) => id(x));
+  const had: string[] = old ? (await all(c.env, 'SELECT sheet_id FROM invoice_sheets WHERE invoice_id = ?', iid)).map((x) => x.sheet_id) : [];
+  const sheetIds: string[] = b.sheet_ids === undefined ? had : [...new Set(arr(b.sheet_ids, 'Sheets', 40).map((x) => id(x)))];
+  const added = sheetIds.filter((x) => !had.includes(x)), removed = had.filter((x) => !sheetIds.includes(x));
+  // Boxes corrected while changing the bill. The order sheet is corrected with it, so order, bill and stock always agree.
+  const boxes = (old ? arr(b.cells ?? [], 'Boxes', 5000) : []).map((x) => ({ sheet: id(x.sheet_id), r: id(x.r), c: id(x.c), s: int(x.s, 'Quantity', 0, 1e7) }));
+  const moves: { p: string; r: string; c: string; pcs: number }[] = [];
   let orderVersion = 0;
-  if (sheetIds.length || lines.some((l) => l.sheet_id)) {
-    const ids = JSON.stringify(sheetIds);
+  if (sheetIds.length || had.length || boxes.length || lines.some((l) => l.sheet_id)) {
+    const ids = JSON.stringify([...new Set([...had, ...sheetIds])]);
     const [sheets, cells] = await Promise.all([
       all(c.env, `SELECT os.*, o.customer_id, o.status, o.version FROM order_sheets os JOIN orders o ON o.id = os.order_id WHERE os.id IN (SELECT value FROM json_each(?))`, ids),
       all(c.env, 'SELECT sheet_id, row_id r, col_id c, ordered_pcs o, supplied_pcs s FROM order_cells WHERE sheet_id IN (SELECT value FROM json_each(?))', ids),
     ]);
-    const changed = () => { throw new HttpError(409, 'The order changed after this bill was opened. Go back to the order and press Make bill again.'); };
-    if (sheets.length !== new Set(sheetIds).size || sheets.some((s) => s.order_id !== orderId || s.customer_id !== customer)) changed();
-    if (!old && sheets.some((s) => s.status === 'cancelled')) throw new HttpError(409, 'This order is cancelled');
+    const changed = () => { throw new HttpError(409, old ? 'The order changed after this bill was opened. Open the bill again to see the latest.' : 'The order changed after this bill was opened. Go back to the order and press Make bill again.'); };
+    if (sheets.length !== new Set([...had, ...sheetIds]).size || sheets.some((s) => s.order_id !== orderId || (!old && s.customer_id !== customer))) changed();
+    if (added.length && sheets.some((s) => s.status === 'cancelled')) throw new HttpError(409, 'This order is cancelled');
     orderVersion = sheets[0]?.version;
+    const layouts = new Map(sheets.map((s) => [s.id, JSON.parse(s.layout)])), productOf = new Map(sheets.map((s) => [s.id, s.product_id]));
+    if (old) {
+      const recorded = new Set((await all(c.env, `SELECT DISTINCT product_id p FROM stock_moves WHERE ref_id = ? AND reason = 'sale'`, iid)).map((x) => x.p));
+      const move = (sheet: string, r: string, k: string, pcs: number) => { if (pcs) moves.push({ p: productOf.get(sheet)!, r, c: k, pcs }); };
+      // A sheet taken off gives back only what this bill took out of stock in the first place.
+      for (const x of cells) if (removed.includes(x.sheet_id) && recorded.has(productOf.get(x.sheet_id))) move(x.sheet_id, x.r, x.c, found(x as any));
+      for (const e of boxes) {
+        const l = layouts.get(e.sheet);
+        if (!l || !sheetIds.includes(e.sheet) || !l.rows.some((x: any) => x.id === e.r) || !l.cols.some((x: any) => x.id === e.c)) throw new HttpError(400, 'A box does not belong to this sheet');
+        let x = cells.find((y) => y.sheet_id === e.sheet && y.r === e.r && y.c === e.c);
+        if (!x) cells.push((x = { sheet_id: e.sheet, r: e.r, c: e.c, o: 0, s: 0 }));
+        if (!added.includes(e.sheet)) move(e.sheet, e.r, e.c, found(x as any) - e.s);
+        x.s = e.s;
+      }
+      for (const x of cells) if (added.includes(x.sheet_id)) move(x.sheet_id, x.r, x.c, -found(x as any));
+    }
     const want = new Map<string, number>();
-    for (const s of sheets) for (const r of summarise(JSON.parse(s.layout), cells.filter((x) => x.sheet_id === s.id)).rows) if (r.pcs) want.set(`${s.id}|${r.rg}|${r.cg}`, r.pcs);
+    for (const s of sheets.filter((x) => sheetIds.includes(x.id))) for (const r of summarise(layouts.get(s.id), cells.filter((x) => x.sheet_id === s.id) as any).rows) if (r.pcs) want.set(`${s.id}|${r.rg}|${r.cg}`, r.pcs);
     for (const l of lines.filter((x) => x.sheet_id)) {
       const k = `${l.sheet_id}|${l.row_group}|${l.col_group}`;
       if (want.get(k) !== l.pcs) changed();
@@ -77,18 +117,52 @@ export async function saveInvoice(c: Ctx) {
   const costs = await lineCosts(c.env, lines, old ? iid : null);
   const rows = lines.map((l, i) => ({ ...l, id: crypto.randomUUID(), sort: i, amount: sum.lines[i].amount, net: sum.lines[i].net, ...costs[i] }));
   const type = id(b.type_key, 'Bill type');
+  if (!(await one(c.env, 'SELECT 1 FROM bill_types WHERE key = ?', type))) throw new HttpError(400, 'That kind of bill no longer exists');
   const head = [str(b.title, 'Bill name', 60, true), flag(b.show_company), date(b.date, 'Date'), optDate(b.due_date, 'Due date'), d.mode, d.value, d.show, sum.gross, sum.discount, sum.total, str(b.notes, 'Notes', 2000)];
+
+  // A changed bill keeps its number, takes a typed one, or (number: null) the next one of its new kind.
+  const renumber = !!old && b.number === null && old.type_key !== type;
+  const number = !old || renumber ? null : b.number === undefined || b.number === null ? old.number : str(b.number, 'Bill number', 30, true);
+  if (old && number !== null && number !== old.number && (await one(c.env, 'SELECT 1 FROM invoices WHERE number = ? AND id <> ?', number, iid))) throw new HttpError(409, `Another bill already has the number ${number}`);
+
+  let before: D1PreparedStatement | null = null, said = `Total ${formatMoney(sum.total)}`, orderMoves = false;
+  if (old) {
+    const [was, names, paid, others] = await Promise.all([
+      all(c.env, 'SELECT id, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, cost_cents, std_cents FROM invoice_lines WHERE invoice_id = ? ORDER BY sort', iid),
+      all(c.env, 'SELECT * FROM customers WHERE id IN (?, ?)', old.customer_id, customer),
+      one(c.env, 'SELECT count(*) n FROM payments WHERE invoice_id = ? AND void = 0', iid),
+      one(c.env, 'SELECT count(*) n FROM invoices WHERE order_id = ? AND void = 0 AND id <> ? AND customer_id <> ?', orderId, iid, customer),
+    ]);
+    if (moved && paid.n && typeof b.move_payments !== 'boolean') throw new HttpError(409, 'A payment was received for this bill after you opened it. Open it again to see the latest.');
+    // The order goes to the new customer too, unless another bill of the same order stays with someone else.
+    orderMoves = moved && sheetIds.length > 0 && !others.n;
+    const { notes: _private, ...shop } = names.find((x) => x.id === old.customer_id)!;
+    before = stmt(c.env, 'INSERT INTO invoice_versions (invoice_id, version, number, user_name, data) VALUES (?,?,?,?,?)', iid, old.version, old.number, c.user.name, JSON.stringify({ ...old, lines: was, customer: shop }));
+    const bill = (x: any) => JSON.stringify(x.map((l: any) => [l.description, l.unit_label, l.pcs, l.rate_cents, l.discountable]));
+    const discount = (mode: string, value: number) => (mode === 'percent' ? formatPercent(value) + '%' : 'Rs ' + formatMoney(value));
+    const nameOf = (x: string) => names.find((y) => y.id === x)?.name;
+    said = changes(
+      { ...old, customer: nameOf(old.customer_id), discount: discount(old.discount_mode, old.discount_value) },
+      { number: number ?? 'a new number', customer: nameOf(customer), title: head[0], date: head[2], due_date: head[3], discount: discount(d.mode, d.value), total_cents: sum.total },
+      { number: ['Number'], customer: ['Customer'], title: ['Kind'], date: ['Date', niceDate], due_date: ['Pay before', niceDate], discount: ['Discount'], total_cents: ['Total', formatMoney] });
+    const rest = [bill(was) !== bill(lines) && 'Items', old.notes !== head[10] && 'Note', (old.show_company !== head[1] || old.discount_show !== d.show) && 'What is printed'].filter(Boolean);
+    said = [said, rest.length ? `${rest.join(', ')} changed` : ''].filter(Boolean).join('; ').slice(0, 1000);
+  }
 
   const list = old
     ? [
-      stmt(c.env, `UPDATE invoices SET title=?, show_company=?, date=?, due_date=?, discount_mode=?, discount_value=?, discount_show=?, gross_cents=?, discount_cents=?, total_cents=?, notes=?, version=version+1 WHERE id = ? AND version = ?`, ...head, iid, old.version),
+      ...(renumber ? [skipUsed(c.env, type)] : []),
+      stmt(c.env, `UPDATE invoices SET number = coalesce(?, ${NEXT}), type_key=?, customer_id=?, order_id=?, title=?, show_company=?, date=?, due_date=?, discount_mode=?, discount_value=?, discount_show=?, gross_cents=?, discount_cents=?, total_cents=?, notes=?, version=version+1 WHERE id = ? AND version = ?`, number, type, type, customer, sheetIds.length ? orderId : null, ...head, iid, old.version),
       mustHaveChanged(c.env),
+      ...(renumber ? [bumpType(c.env, type)] : []),
+      before!,
       stmt(c.env, 'DELETE FROM invoice_lines WHERE invoice_id = ?', iid),
     ]
     : [
+      skipUsed(c.env, type),
       stmt(c.env, `INSERT INTO invoices (id, number, type_key, customer_id, order_id, created_by, title, show_company, date, due_date, discount_mode, discount_value, discount_show, gross_cents, discount_cents, total_cents, notes)
-        VALUES (?, (SELECT prefix || printf('%04d', next) FROM bill_types WHERE key = ?), ?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?)`, iid, type, type, customer, orderId, c.user.id, ...head),
-      stmt(c.env, 'UPDATE bill_types SET next = next + 1 WHERE key = ?', type),
+        VALUES (?, ${NEXT}, ?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?)`, iid, type, type, customer, orderId, c.user.id, ...head),
+      bumpType(c.env, type),
     ];
   const f = (k: string) => `json_extract(value,'$.${k}')`;
   list.push(stmt(c.env, `INSERT INTO invoice_lines (id, invoice_id, sort, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, cost_cents, std_cents)
@@ -105,6 +179,32 @@ export async function saveInvoice(c: Ctx) {
       mustHaveChanged(c.env),
     );
   }
+  if (old && (orderMoves || boxes.length || added.length || removed.length)) {
+    const reshaped = added.length || removed.length;
+    list.push(
+      stmt(c.env, 'DELETE FROM invoice_sheets WHERE invoice_id = ?1 AND sheet_id IN (SELECT value FROM json_each(?2))', iid, JSON.stringify(removed)),
+      stmt(c.env, 'INSERT INTO invoice_sheets (sheet_id, invoice_id) SELECT value, ?1 FROM json_each(?2)', iid, JSON.stringify(added)),
+      stmt(c.env, `INSERT INTO order_cells (sheet_id, row_id, col_id, ordered_pcs, supplied_pcs) SELECT ${['sheet', 'r', 'c'].map(f).join(', ')}, 0, ${f('s')} FROM json_each(?) WHERE true
+        ON CONFLICT DO UPDATE SET supplied_pcs = excluded.supplied_pcs`, JSON.stringify(boxes)),
+      stmt(c.env, `INSERT INTO stock_moves (product_id, row_id, col_id, pcs, reason, ref_id, date, created_by) SELECT ${['p', 'r', 'c', 'pcs'].map(f).join(', ')}, 'sale', ?1, ?2, ?3
+        FROM json_each(?4) JOIN products p ON p.id = ${f('p')} WHERE p.track_stock = 1 AND ${f('r')} NOT LIKE 'blank%'`, iid, today(), c.user.id, JSON.stringify(moves)),
+      stmt(c.env, `UPDATE orders SET version = version + 1, customer_id = ?${reshaped ? `, status = CASE
+          WHEN EXISTS (SELECT 1 FROM order_sheets os WHERE os.order_id = orders.id AND os.id NOT IN (SELECT sheet_id FROM invoice_sheets)) THEN 'checked' WHEN status = 'delivered' THEN status ELSE 'billed' END` : ''}
+        WHERE id = ? AND version = ?`, orderMoves ? customer : (await one(c.env, 'SELECT customer_id FROM orders WHERE id = ?', orderId)).customer_id, orderId, orderVersion),
+      mustHaveChanged(c.env),
+      audit(c, 'Order corrected with its bill', old.number, orderId),
+    );
+  }
+  if (moved) {
+    // Money received for this bill goes with it, or stays with the first customer and counts for their other bills.
+    const move = b.move_payments === true;
+    list.push(
+      stmt(c.env, `INSERT INTO audit (user_name, user_id, action, detail, ref_id) SELECT ?, ?, ?, ?, id FROM payments WHERE invoice_id = ? AND customer_id = ? AND void = 0`,
+        c.user.name, c.user.id, move ? 'Payment moved with its bill' : 'Payment kept, its bill was moved', said, iid, old.customer_id),
+      move ? stmt(c.env, 'UPDATE payments SET customer_id = ? WHERE invoice_id = ? AND customer_id = ? AND void = 0', customer, iid, old.customer_id)
+        : stmt(c.env, 'UPDATE payments SET invoice_id = NULL WHERE invoice_id = ? AND customer_id = ? AND void = 0', iid, old.customer_id),
+    );
+  }
   const std = rows.filter((r) => r.keep === 'standard' && r.product_id), own = rows.filter((r) => r.keep === 'customer' && r.product_id);
   if (std.length) {
     need(c, 'products.edit');
@@ -114,7 +214,9 @@ export async function saveInvoice(c: Ctx) {
   if (own.length) need(c, 'prices.special');
   if (own.length) list.push(stmt(c.env, `INSERT INTO customer_prices (customer_id, product_id, row_group, col_group, price_cents) SELECT ?1, ${f('product_id')}, ${f('row_group')}, ${f('col_group')}, ${f('rate_cents')} FROM json_each(?2) WHERE true
       ON CONFLICT DO UPDATE SET price_cents = excluded.price_cents`, customer, JSON.stringify(own)));
-  list.push(audit(c, old ? 'Changed bill' : 'Made bill', old && old.total_cents !== sum.total ? `Total ${old.total_cents / 100} to ${sum.total / 100}` : `Total ${sum.total / 100}`, iid));
+  list.push(renumber
+    ? stmt(c.env, `INSERT INTO audit (user_name, user_id, action, detail, ref_id) SELECT ?, ?, 'Changed bill', replace(?, 'a new number', number), id FROM invoices WHERE id = ?`, c.user.name, c.user.id, said, iid)
+    : audit(c, old ? 'Changed bill' : 'Made bill', said, iid));
   await save(c.env, list);
   return load(c, iid);
 }
