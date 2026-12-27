@@ -9,7 +9,7 @@ This repository may be public. Never commit customer details, prices, passwords 
 | Folder | What is there |
 | --- | --- |
 | `shared/` | The arithmetic and data types, used by both the browser and the server |
-| `src/` | The server: sign-in, saving, rules, reports, morning reminders |
+| `src/` | The server: sign-in, saving, rules, reports, dashboards, reminders at 8:00 and 14:00 |
 | `web/` | The screens, printing and PDF |
 | `migrations/` | Database changes, in order |
 | `test/` | Checks for the arithmetic, the server rules and the screens |
@@ -35,11 +35,16 @@ Requires Node.js 22.12 or newer.
 
 Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the first owner sign-in. The local database is separate from the live one.
 
+## Logins and permissions
+
+`shared/access.ts` lists every permission, which ones each kind of login has as standard, and which depend on others. The owner's changes for one person are kept in `users.perms`. Every address in `src/index.ts` names who may use it, and an address without one does not compile. Use `can(c, 'bills.view')` on the server and `can('bills.view')` on the screen. To count new work on the dashboards, add its history wording to `WORK` in `src/dashboard.ts`.
+
 ## Check and deploy
 
     npm test                          the arithmetic
     npm run test:api                  the server rules, on a throwaway database
     npm run test:ui                   the real screens, in the installed Chrome
+    npm run test:roles                one login of each kind, and what each may open
     npm run deploy                    checks, builds, updates the live database and goes live
 
 Pushing to GitHub does not deploy. The first owner sign-in needs the `SETUP_CODE` secret (`npx wrangler secret put SETUP_CODE`), which stops working once an owner exists.
