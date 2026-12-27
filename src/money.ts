@@ -2,6 +2,7 @@
 import { type AppEnv, type Ctx, HttpError, all, audit, bump, can, date, id, int, need, nextNumber, one, oneOf, optId, save, stmt, str } from './lib';
 import { addDays, daysBetween, formatMoney, niceDate, today } from '../shared/calc';
 import { customerLedgers, supplierLedgers } from './ledger';
+import { deliveryAlerts } from './deliveries';
 import type { Alert, User } from '../shared/types';
 
 export const listPayments = (c: Ctx) => all(c.env, `
@@ -76,7 +77,7 @@ const when = (d: string, now: string) => {
 
 /** The reminders this person may see. */
 export const alerts = async (env: AppEnv, user: User) => forUser(await allAlerts(env), user);
-export const forUser = (list: Alert[], user: User) => list.filter((a) => can({ user }, ...a.need));
+export const forUser = (list: Alert[], user: User) => list.filter((a) => can({ user }, ...a.need) && (!a.user || a.user === user.id));
 
 /** Every reminder there is, each saying who it is for. */
 export async function allAlerts(env: AppEnv): Promise<Alert[]> {
@@ -88,7 +89,7 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
       LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id
       WHERE p.method = 'cheque' AND p.void = 0 AND p.cheque_status = 'in_hand' AND p.cheque_date <= ? ORDER BY p.cheque_date`, ahead),
     all(env, `SELECT o.id, o.number, o.date, o.due_date, o.status, c.name FROM orders o JOIN customers c ON c.id = o.customer_id
-      WHERE o.kind = 'customer' AND o.status IN ('open','checked','billed') AND (o.due_date <= ? OR o.date <= ?) ORDER BY coalesce(o.due_date, o.date)`, addDays(now, 1), addDays(now, -2)),
+      WHERE o.kind = 'customer' AND o.status IN ('open','checked','billed') AND NOT (o.status = 'billed' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id AND d.status IN ('new','assigned','accepted','on_way','arrived','failed'))) AND (o.due_date <= ? OR o.date <= ?) ORDER BY coalesce(o.due_date, o.date)`, addDays(now, 1), addDays(now, -2)),
     all(env, 'SELECT id, name FROM customers'),
     customerLedgers(env),
     all(env, `SELECT p.id, p.name, count(*) n FROM (SELECT product_id, sum(pcs) pcs FROM stock_moves GROUP BY product_id, row_id, col_id) m
@@ -111,6 +112,7 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     if (late.length) out.push({ need: ['customers.money'], kind: 'overdue', level: 'soon', link: `/customers/${cid}`, amount: late.reduce((a, b) => a + b.total - l.paid.get(b.id)!, 0), text: `Collect from ${name.get(cid)}`, detail: `${late.length} ${late.length === 1 ? 'bill' : 'bills'} past the due date` });
   }
   for (const p of low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${p.n} ${p.n === 1 ? 'size' : 'sizes'} at or under the low level` });
+  out.push(...await deliveryAlerts(env));
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'now' ? -1 : 1));
 }
 

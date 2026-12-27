@@ -30,7 +30,7 @@ export function MyDeliveries() {
     return <>
       <Tabs v={tab} set={setTab} opts={[['live', `To do (${list.length})`], ['done', 'Finished']]} />
       {tab === 'live' && (list.length ? <>
-        <section className="panel stop"><p className="muted small">{now.status === 'on_way' || now.status === 'arrived' ? 'You are doing this now' : 'Next'}</p><Card d={now} big done={l.reload} /></section>
+        <section className="panel stop"><p className="muted small">{now.status === 'on_way' || now.status === 'arrived' ? 'You are doing this now' : 'Next'}</p><Card key={now.id} d={now} big done={l.reload} /></section>
         {rest.length > 0 && <><h2 style={{ marginBottom: 10 }}>After that</h2>{rest.map((d) => <section key={d.id} className="panel stop"><Card d={d} done={l.reload} /></section>)}</>}
         {stops(list).length > 1 && <section className="panel"><h2>All your stops</h2><StopsMap stops={stops(list)} /></section>}
       </> : <div className="panel empty"><p>Nothing to deliver now. New deliveries appear here by themselves.</p></div>)}
@@ -53,7 +53,7 @@ const NEXT: Partial<Record<Step, string>> = { accepted: 'Accept', on_way: 'Start
 /** The one button that comes next, with the less usual ones beside it. */
 function NextStep({ d, done }: { d: Delivery; done: (r?: Delivery) => void }) {
   const { can } = useStore(), [ask, setAsk] = useState<'done' | 'failed' | 'declined' | null>(null), [f, set] = useState({ received_by: '', note: '' });
-  const steps = stepsFrom(d.status, can('deliveries.assign')), go = async (to: Step) => { const p = ['on_way', 'arrived', 'done', 'failed'].includes(to) ? await here() : null; const r = await post(`deliveries/${d.id}/step`, { to, version: d.version, ...f, ...p }); setAsk(null); if (r.gone && location.pathname.startsWith('/deliveries/')) nav('/deliveries'); else done(r); };
+  const steps = stepsFrom(d.status, can('deliveries.assign')), go = async (to: Step) => { const p = ['on_way', 'arrived', 'done', 'failed'].includes(to) ? await here() : null; const r = await post(`deliveries/${d.id}/step`, { to, version: d.version, ...f, ...p }); if (to === ask) setAsk(null); if (r.gone && location.pathname.startsWith('/deliveries/')) nav('/deliveries'); else done(r); };
   const main = (['accepted', 'on_way', 'arrived'] as Step[]).find((s) => steps.includes(s)), end = d.kind === 'deliver' ? 'Delivered' : 'Collected';
   if (!steps.length) return null;
   return <>
@@ -98,6 +98,7 @@ const Table = ({ rows }: { rows: Delivery[] }) => rows.length ? <div className="
 export function DeliveryList() {
   const { can } = useStore(), office = can('deliveries.assign'), [tab, setTab] = useState<'live' | 'done' | 'mine'>('live'), l = useLoad<Delivery[]>(office && tab !== 'mine' ? `deliveries${tab === 'done' ? '?show=done' : ''}` : null), [who, setWho] = useState('');
   useEffect(() => { const t = setInterval(() => { if (!document.hidden) l.reload(); }, 60e3); return () => clearInterval(t); }, [l.reload]);
+  if (!office && !can('deliveries.do')) return <Collected />;
   if (!office) return <><div className="head"><h1>Your deliveries</h1></div><MyDeliveries /></>;
   return <><div className="head"><h1 className="grow">Deliveries</h1>{can('payments.edit') && <A className="btn" to="/deliveries/collected">Collected items</A>}<A className="btn" to="/deliveries/new?kind=collect">Collect from a supplier</A><A className="btn main-btn" to="/deliveries/new"><Icon n="plus" />New delivery</A></div>
     <Tabs v={tab} set={setTab} opts={[['live', 'Not finished'], ['done', 'Finished'], ...(can('deliveries.do') ? [['mine', 'Given to me'] as ['mine', string]] : [])]} />
