@@ -23,7 +23,7 @@ try {
   await box('WhatsApp number 1').fill('077 000 0001'); await p.getByText('Goes to +94770000001').waitFor(); await btn('+ Add another number').click(); await box('Name 2').fill('Nimal'); await box('WhatsApp number 2').fill('0770000002');
   await p.getByRole('group', { name: 'The system itself' }).getByRole('button', { name: 'Only in the list' }).click(); await btn('+ Add a time').click(); await box('Time of the list 2').fill('15:30');
   await btn('Save and turn on').click(); await p.getByText('WhatsApp reminders saved').waitFor(); await p.getByText('Waiting for WhatsApp Business').waitFor(); await shot('saved');
-  await p.reload(); await box('Name 2').waitFor(); assert.equal(await box('Time of the list 2').inputValue(), '15:30'); assert.equal(await p.getByRole('group', { name: 'The system itself' }).getByRole('button', { name: 'Only in the list' }).getAttribute('aria-pressed'), 'true');
+  await go('/settings?tab=whatsapp'); await box('Name 2').waitFor(); assert.equal(await box('Time of the list 2').inputValue(), '15:30'); assert.equal(await p.getByRole('group', { name: 'The system itself' }).getByRole('button', { name: 'Only in the list' }).getAttribute('aria-pressed'), 'true');
 
   await go('/campaigns?tab=connect'); for (const [k, v] of [['Phone number ID', '1000001'], ['Business account ID', '1000002'], ['App ID', '1000003'], ['App secret', 'appsecret'], ['Access token', 'goodtoken']]) await p.getByLabel(k).first().fill(v);
   await btn('Connect WhatsApp Business').click(); await p.getByText('Connected: Pretend Shop').waitFor(); await shot('connected'); await go('/settings?tab=whatsapp'); await p.getByText('Meta checks the wording once').waitFor();

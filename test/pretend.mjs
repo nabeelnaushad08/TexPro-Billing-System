@@ -27,7 +27,7 @@ export async function pretend(base) {
     if (path === '1000003/uploads') return out({ id: 'upload:abc' });
     if (path === 'upload:abc') return out(b[0] === 0xff && b[1] === 0xd8 ? { h: 'handle1' } : { error: { code: 100, message: 'not a jpeg' } }, b[0] === 0xff ? 200 : 400);
     if (path === '1000002/message_templates' && q.method === 'GET') return out({ data: [...templates.values()].filter((t) => t.name === u.searchParams.get('name')).map((t) => ({ name: t.name, status: t.status, category: rule.category ?? String(t.category).toUpperCase(), rejected_reason: t.reason ?? 'NONE' })) });
-    if (path === '1000002/message_templates') { const t = JSON.parse(b); templates.set(t.name, { ...t, status: rule.approve ? 'APPROVED' : 'PENDING' }); return out({ id: '1', status: templates.get(t.name).status, category: 'MARKETING' }); }
+    if (path === '1000002/message_templates') { const t = JSON.parse(b); templates.set(t.name, { ...t, status: rule.approve ? 'APPROVED' : 'PENDING' }); return out({ id: '1', status: templates.get(t.name).status, category: String(t.category).toUpperCase() }); }
     if (path === '1000001/messages') { const m = JSON.parse(b), no = rule.wa?.(m.to); if (no) return out({ error: { code: no, message: `pretend error ${no}` } }, 400); sent.push(m); return out({ messages: [{ id: 'wamid.' + sent.length }] }); }
     out({ error: { code: 100, message: 'unknown ' + path } }, 400);
   });
