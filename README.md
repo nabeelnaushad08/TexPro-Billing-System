@@ -25,6 +25,7 @@ Rules worth keeping:
 - Bills and payments are cancelled, never deleted. Before a bill is changed, a full copy goes to `invoice_versions`.
 - A bill made from an order changes the order's boxes with it, and stock moves by the difference, so all three always agree.
 - Product pictures are shrunk on the device, kept in `product_pictures`, and shown on the screens only. Never add them to `web/docs.ts` or `web/print.ts`.
+- A delivery person gets only the deliveries given to them. What they collect becomes a payment once the office has it in hand, never before.
 - Balances are worked out from the bills and payments each time, not stored.
 
 ## Run locally
@@ -45,6 +46,8 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
 
     npm test                          the arithmetic
     npm run test:api                  the server rules, on a throwaway database
+    node test/run.mjs deliveries      deliveries and who may see them (build first)
+    node test/run.mjs deliveries-ui   a delivery from the office to the phone and back (build first)
     npm run test:ui                   the real screens, in the installed Chrome
     npm run test:roles                one login of each kind, and what each may open
     npm run test:pictures             pictures of products, from a phone photo to the order sheet

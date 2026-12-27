@@ -8,12 +8,15 @@ import { A, Loading, nav, useLoad, useStore } from '../store';
 import { Badge, billState, blankCustomer, Check, csv, Do, F, Icon, isBad, Modal, MoneyIn, NumIn, OrderBadge, PercentIn, Tabs, Text, WholeIn } from '../ui';
 import { PaymentForm, PaymentTable } from './Money';
 import { PriceGrid } from './Products';
+import { Directions, PlacePicker } from '../MapPin';
+import { canFind } from '../../shared/place';
 
 const signed = (t: string) => { const neg = t.trim().startsWith('-'), v = parseMoney(neg ? t.trim().slice(1) : t); return v === null ? null : neg ? -v : v; };
 function PartyFields({ p, up }: { p: Party; up: (c: any) => void }) {
   return <>
-    <div className="cols"><F label="Contact person"><Text v={p.contact} set={(contact) => up({ contact })} /></F><F label="Phone"><Text v={p.phone} set={(phone) => up({ phone })} inputMode="tel" /></F><F label="WhatsApp" hint="Leave empty if it is the same as the phone"><Text v={p.whatsapp} set={(whatsapp) => up({ whatsapp })} inputMode="tel" /></F><F label="Email"><Text v={p.email} set={(email) => up({ email })} type="email" /></F></div>
+    <div className="cols"><F label="Contact person"><Text v={p.contact} set={(contact) => up({ contact })} /></F><F label="Phone"><Text v={p.phone} set={(phone) => up({ phone })} inputMode="tel" /></F><F label="Second phone"><Text v={p.phone2} set={(phone2) => up({ phone2 })} inputMode="tel" /></F><F label="WhatsApp" hint="Leave empty if it is the same as the phone"><Text v={p.whatsapp} set={(whatsapp) => up({ whatsapp })} inputMode="tel" /></F><F label="Email"><Text v={p.email} set={(email) => up({ email })} type="email" /></F></div>
     <F label="Address"><textarea className="in" value={p.address} onChange={(e) => up({ address: e.target.value })} /></F>
+    <div className="f" role="group" aria-label="Exact place"><b className="small">Exact place on the map</b><PlacePicker v={p.lat === null || p.lng === null ? null : { lat: p.lat, lng: p.lng }} set={(x) => up({ lat: x?.lat ?? null, lng: x?.lng ?? null })} address={p.address} place={p.name} /></div>
   </>;
 }
 export function CustomerForm({ start, done }: { start: Customer; done: () => void }) {
@@ -54,7 +57,7 @@ export function CustomerPage({ id }: { id: string }) {
   const now = today(), wa = whatsappNumber(c.whatsapp || c.phone, boot.prefs.countryCode);
   return <>
     <div className="head"><h1 className="grow">{c.name} <span className="muted" style={{ fontWeight: 500, fontSize: '1rem' }}>{c.town}</span></h1>{can('customers.edit') && <button className="btn" onClick={() => setEdit(true)}>Edit details</button>}{can('payments.edit') && <button className="btn" onClick={() => setPay(true)}>Receive payment</button>}{can('bills.edit') && <A className="btn" to={'/bills/new?customer=' + id}>New bill</A>}{can('orders.edit') && <A className="btn main-btn" to={'/orders/new?customer=' + id}>New order</A>}</div>
-    <p className="row muted" style={{ marginBottom: 16 }}>{c.phone && <a href={'tel:' + c.phone.replace(/[^\d+]/g, '')}>{c.phone}</a>}{wa && <a href={'https://wa.me/' + wa} target="_blank" rel="noopener">WhatsApp</a>}{c.contact && <span>{c.contact}</span>}{c.address && <span>{c.address}</span>}{c.discount_bp > 0 && <Badge>{c.discount_bp / 100}% discount</Badge>}</p>
+    <p className="row muted" style={{ marginBottom: 16 }}>{c.phone && <a href={'tel:' + c.phone.replace(/[^\d+]/g, '')}>{c.phone}</a>}{wa && <a href={'https://wa.me/' + wa} target="_blank" rel="noopener">WhatsApp</a>}{c.contact && <span>{c.contact}</span>}{c.phone2 && <a href={'tel:' + c.phone2.replace(/[^\d+]/g, '')}>{c.phone2}</a>}{c.address && <span>{c.address}</span>}{canFind({ ...c, place: c.name }) && <Directions w={{ ...c, place: c.name }} />}{c.discount_bp > 0 && <Badge>{c.discount_bp / 100}% discount</Badge>}</p>
     {c.notes && <p className="note" style={{ marginBottom: 16 }}>{c.notes}</p>}
     <Loading of={l}>{() => {
       const d = l.data, live = (d.invoices ?? []).filter((i: any) => !i.void), late = live.filter((i: any) => i.due_date && i.due_date < now).reduce((a: number, i: any) => a + i.total_cents - i.paid_cents, 0);
@@ -89,7 +92,7 @@ function Special({ c, prices, done }: { c: Customer; prices: any[]; done: () => 
     <div className="row end"><Do className="btn main-btn" done="Special prices saved" act={async () => { if (isBad(...v.values())) throw new Error('Correct the box marked red'); await put(`customers/${c.id}/prices`, { prices: [...v].filter(([, n]) => n !== null).map(([k, price]) => { const [product_id, rg, cg] = k.split('|'); return { product_id, rg, cg, price }; }) }); done(); }}>Save special prices</Do></div></div>;
 }
 
-const blankSupplier = (): Supplier => ({ id: newId(), name: '', contact: '', phone: '', whatsapp: '', email: '', address: '', opening_cents: 0, notes: '', active: 1 });
+const blankSupplier = (): Supplier => ({ id: newId(), name: '', contact: '', phone: '', whatsapp: '', email: '', address: '', phone2: '', lat: null, lng: null, opening_cents: 0, notes: '', active: 1 });
 function SupplierForm({ start, done }: { start: Supplier; done: () => void }) {
   const { reload, can } = useStore(), [s, set] = useState(start), up = (x: Partial<Supplier>) => set({ ...s, ...x });
   return <div className="stack"><F label="Company name"><Text v={s.name} set={(name) => up({ name })} autoFocus /></F><PartyFields p={s} up={up} />{can('suppliers.money') && <F label="You already owe (Rs)" hint="Balance from before this system"><NumIn parse={signed} format={formatMoney} v={s.opening_cents || null} set={(v) => up({ opening_cents: v ?? 0 })} /></F>}<F label="Notes"><textarea className="in" value={s.notes} onChange={(e) => up({ notes: e.target.value })} /></F><Check on={!!s.active} set={(v) => up({ active: v ? 1 : 0 })}>Show in lists</Check>
@@ -105,6 +108,7 @@ export function SupplierPage({ id }: { id: string }) {
   const { boot, can } = useStore(), s = boot.suppliers.find((x) => x.id === id), l = useLoad<any>('suppliers/' + id), [open, setOpen] = useState<'' | 'edit' | 'pay' | 'bill'>(''), [tab, setTab] = useState<'orders' | 'bills' | 'payments'>('orders'), [b, setB] = useState({ id: newId(), bill_no: '', date: today(), amount: null as number | null, notes: '', order_id: '' });
   if (!s) return <div className="empty">Supplier not found</div>;
   return <><div className="head"><h1 className="grow">{s.name}</h1>{can('suppliers.edit') && <button className="btn" onClick={() => setOpen('edit')}>Edit details</button>}{can('suppliers.money') && <><button className="btn" onClick={() => setOpen('bill')}>Enter their bill</button><button className="btn" onClick={() => setOpen('pay')}>Pay supplier</button></>}{can('buying.edit') && <A className="btn main-btn" to={'/buying/new?supplier=' + id}>New buying order</A>}</div>
+    <div className="row muted" style={{ marginBottom: 16 }}>{[s.phone, s.phone2].filter(Boolean).map((p) => <a key={p} href={'tel:' + p.replace(/[^\d+]/g, '')}>{p}</a>)}{s.contact && <span>{s.contact}</span>}{s.address && <span>{s.address}</span>}<Directions w={{ ...s, place: s.name }} />{can('deliveries.assign') && <A to={'/deliveries/new?supplier=' + id}>Send someone to collect</A>}</div>
     <Loading of={l}>{() => { const d = l.data; return <>
       {d.balance !== null && <div className="figs"><div><span>You owe now</span><b>{formatMoney(d.balance)}</b></div><div><span>Your cheques not passed yet</span><b>{formatMoney(d.pending)}</b></div><div><span>Bought in all</span><b>{formatMoney(d.billed)}</b></div><div><span>Paid in all</span><b>{formatMoney(d.received)}</b></div></div>}
       <Tabs v={tab} set={setTab} opts={([['orders', 'Orders', d.orders], ['bills', 'Their bills', d.bills], ['payments', 'Payments', d.payments]] as ['orders', string, unknown][]).filter(([, , ok]) => ok).map(([k, t]) => [k, t])} />
