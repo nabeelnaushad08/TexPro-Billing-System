@@ -1,3 +1,5 @@
+import type { Perm, Role, WorksFor } from './access';
+
 export interface Group { id: string; label: string }
 export interface Row { id: string; label: string; group: string; blank?: boolean }
 export interface Col { id: string; label: string; group: string }
@@ -24,7 +26,8 @@ export interface BillType { key: string; title: string; show_company: number; pr
 export interface Company { name: string; address: string; phone: string; email: string; reg: string; bank: string; footer: string }
 export interface Prefs { chequeDays: number; countryCode: string; billPaper: Paper; categories: string[] }
 export type Paper = 'A4' | 'A5' | '80' | '58';
-export interface User { id: string; username: string; name: string; role: 'owner' | 'staff'; active?: number }
+/** perms is worked out by the server from the job and the owner's changes. */
+export interface User { id: string; username: string; name: string; role: Role; perms: Perm[]; phone: string; works_for: WorksFor; active?: number }
 
 export interface Order {
   id: string; number: string; kind: 'customer' | 'supplier'; customer_id: string | null; supplier_id: string | null;
@@ -47,4 +50,4 @@ export interface Payment {
   cheque_no: string | null; bank: string | null; cheque_date: string | null; cheque_status: ChequeStatus | null; status_date: string | null; notes: string; void: number;
 }
 export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced';
-export interface Alert { kind: 'cheque' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'campaign'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number }
+export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'campaign'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. */ need: Perm[] }

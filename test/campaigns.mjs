@@ -11,10 +11,10 @@ const client = () => {
   return { go, ok, no };
 };
 let n = 0; const step = (t) => console.log(`ok ${++n} ${t}`);
-const a = client(), s = client();
+const a = client(), s = client(), g = client();
 try {
   await a.ok('POST', 'setup', { code: 'TEST-CODE', username: 'boss', name: 'Boss', key: K });
-  await a.ok('PUT', `users/${uid()}`, { username: 'staff', name: 'Staff', role: 'staff', key: K2 }); await s.ok('POST', 'login', { username: 'staff', key: K2 });
+  await a.ok('PUT', `users/${uid()}`, { username: 'staff', name: 'Staff', role: 'stores', key: K2 }); await s.ok('POST', 'login', { username: 'staff', key: K2 });
   const party = { town: '', discount_bp: 0, discount_show: 'full', bill_type: 'company', credit_days: 0, credit_limit_cents: 0, contact: '', phone: '', whatsapp: '', email: '', address: '', opening_cents: 0, notes: '', active: 1 };
   const [c1, c2, c3, c4] = [uid(), uid(), uid(), uid()];
   await a.ok('PUT', `customers/${c1}`, { ...party, name: 'Shop One', contact: 'Kamal', town: 'Kandy', phone: '077 000 0001', email: 'one@example.com' });
@@ -23,8 +23,10 @@ try {
   await a.ok('PUT', `customers/${c4}`, { ...party, name: 'Hidden', town: 'Galle', phone: '0770000004', active: 0 });
   const P = Object.fromEntries((await a.ok('GET', 'bootstrap')).products.map((p) => [p.id, p]));
   await a.ok('PUT', 'products/senorita', { ...P.senorita, prices: [{ rg: 'white', cg: '30-34', price: 20000, list: 13700 }] });
-  for (const [m, p] of [['GET', 'campaigns'], ['POST', 'campaigns/audience'], ['PUT', 'campaigns/x'], ['PUT', 'connections/mail'], ['GET', 'contact-lists/x'], ['POST', 'opt-outs'], ['POST', 'campaign-media']]) await s.no(403, /owner/, m, p);
-  step('only the owner can use campaigns');
+  for (const [m, p] of [['GET', 'campaigns'], ['POST', 'campaigns/audience'], ['PUT', 'campaigns/x'], ['PUT', 'connections/mail'], ['GET', 'contact-lists/x'], ['POST', 'opt-outs'], ['POST', 'campaign-media'], ['POST', 'campaign-sends/x']]) await s.no(403, /owner/, m, p);
+  await a.ok('PUT', `users/${uid()}`, { username: 'mgr', name: 'Manager', role: 'manager', key: K2 }); await g.ok('POST', 'login', { username: 'mgr', key: K2 });
+  await g.ok('GET', 'campaigns'); for (const p of ['mail', 'whatsapp']) await g.no(403, /owner/i, 'PUT', `connections/${p}`); await g.no(403, /owner/i, 'POST', 'connections/mail/off');
+  step('only people the owner allows can use campaigns, and only the owner the connections');
 
   const who = { customers: 'all', ids: [], towns: [], products: [], activity: '', days: 60, lists: [] }, L = uid();
   await a.no(400, /agreed/, 'PUT', `contact-lists/${L}`, { name: 'New', contacts: [{ name: 'Nimal', phone: '0770000009', email: '' }] });
@@ -59,15 +61,18 @@ try {
   assert.equal((await page(link)).status, 302); assert.deepEqual(await count({}), [2, 2, 2]);
   await page(link, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
   assert.deepEqual(await count({}), [1, 1, 1]); assert.equal((await page(`${base}/c/${'0'.repeat(32)}`)).status, 404);
-  assert.deepEqual(await count({ customers: 'none', lists: [L] }), [2, 2, 1]);
+  assert.deepEqual(await count({ customers: 'none', lists: [L] }), [1, 1, 1]); // Kamal's phone is stopped too, though he pressed Stop in an email
   step('Stop works from the link; only opening it stops nobody');
 
   await a.no(400, /Tick the box/, 'PUT', `campaigns/${uid()}`, { ...C, action: 'now', prices: 'cost' });
   await a.no(400, /only be sent once/, 'PUT', `campaigns/${uid()}`, { ...C, action: 'draft', prices: 'cost', repeat: 'weekly' });
-  x.mails.length = 0; await put(uid(), { action: 'now', prices: 'cost', cost_ok: true }); await x.tick(); await x.tick();
+  x.mails.length = 0; const ec = uid(); await put(ec, { action: 'now', prices: 'cost', cost_ok: true }); await x.tick(); await x.tick();
   assert.equal(x.mails.length, 1); const cm = openMail(x.mails[0]); assert(!cm.html.includes('137') && !cm.text.includes('137'));
   assert((await page(cm.text.match(/http\S+\/c\/[0-9a-f]{32}/)[0])).t.includes('137'));
-  step('cost prices need a clear yes, go once, and stay out of the email itself');
+  await g.no(403, /./, 'PUT', `campaigns/${uid()}`, { ...C, action: 'draft', prices: 'cost' }); await g.no(403, /./, 'GET', `campaigns/${ec}`); await g.no(403, /./, 'PUT', `campaigns/${ec}`, { ...C, action: 'draft', version: 1 });
+  await g.no(403, /./, 'POST', `campaigns/${ec}/hand`); await g.no(403, /./, 'POST', `campaigns/${ec}/test`, { to: 'me@example.com' }); const seen = await g.ok('GET', 'campaigns'); assert.deepEqual([seen.mail, seen.hook], [{ user: 'me@example.com' }, undefined]);
+  await g.ok('PUT', `campaigns/${uid()}`, { ...C, action: 'draft', prices: 'selling' });
+  step('cost prices need a clear yes and the right to see costs, go once, and stay out of the email itself');
 
   await a.ok('POST', 'opt-outs', { address: '0770000099' }); x.mails.length = 0; x.rule.mail = (to) => (to === 'two@example.com' ? '550 5.1.1 no such user' : null);
   const e3 = uid(); await put(e3, { action: 'now', audience: { ...who, lists: [L] } }); await x.tick(); await x.tick();
@@ -108,9 +113,9 @@ try {
   const hook = (body, key = 'appsecret') => { const b = JSON.stringify(body); return fetch(`${base}/hook/whatsapp`, { method: 'POST', headers: { 'x-hub-signature-256': 'sha256=' + createHmac('sha256', key).update(b).digest('hex') }, body: b }).then((r) => r.status); };
   const v = (value) => ({ entry: [{ changes: [{ value }] }] });
   assert.equal(await (await fetch(`${base}/hook/whatsapp?hub.mode=subscribe&hub.verify_token=${o.wa.verify}&hub.challenge=77`)).text(), '77'); assert.equal((await fetch(`${base}/hook/whatsapp?hub.mode=subscribe&hub.verify_token=no&hub.challenge=77`)).status, 403);
-  assert.equal(await hook(v({ messages: [{ from: '94770000009', text: { body: 'STOP' } }] }), 'wrong'), 403); assert.deepEqual(await count({ customers: 'none', lists: [L] }), [2, 2, 1]);
+  assert.equal(await hook(v({ messages: [{ from: '94770000009', text: { body: 'STOP' } }] }), 'wrong'), 403); assert.deepEqual(await count({ customers: 'none', lists: [L] }), [1, 1, 1]);
   assert.equal(await hook(v({ statuses: [{ id: 'wamid.1', status: 'read' }], messages: [{ from: '94770000009', text: { body: ' Stop. ' } }] })), 200); await hook(v({ statuses: [{ id: 'wamid.1', status: 'delivered' }] }));
-  assert.equal((await get(w2)).sends.filter((q) => q.status === 'read').length + (await a.ok('GET', 'campaigns')).campaigns.reduce((z, q) => z + (q.counts.read ?? 0), 0) > 0, true); assert.deepEqual(await count({ customers: 'none', lists: [L] }), [1, 1, 0]);
+  assert.equal((await get(w2)).sends.filter((q) => q.status === 'read').length + (await a.ok('GET', 'campaigns')).campaigns.reduce((z, q) => z + (q.counts.read ?? 0), 0) > 0, true); assert.deepEqual(await count({ customers: 'none', lists: [L] }), [0, 0, 0]);
   step('delivery news and STOP replies are believed only when signed by Meta');
 
   x.rule.wa = () => 190; const w3 = uid(); await put(w3, { ...W, audience: who }); await x.tick(); d = await get(w3); assert.equal(d.sends[0].status, 'queued'); assert.match(d.runs[0].problem, /190/);

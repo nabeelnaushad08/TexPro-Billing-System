@@ -1,9 +1,10 @@
 // Starts a throwaway server with an empty database, runs one test file against it, then stops it.
+// The port is random so several people (or copies of the code) can test at once.
 // Email and WhatsApp always go to pretend services on this computer (test/pretend.mjs), never to a real one.
 // node test/run.mjs api        node test/run.mjs ui <folder for pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-const [name, ...rest] = process.argv.slice(2), port = Number(process.env.TEST_PORT) || ({ ui: 8801, api: 8802, campaigns: 8803, 'campaigns-ui': 8804 })[name], dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
+const [name, ...rest] = process.argv.slice(2), port = Number(process.env.TEST_PORT) || 20000 + Math.floor(Math.random() * 20000), dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
 fs.rmSync(dir, { recursive: true, force: true });
 execFileSync(process.execPath, [wr, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir], { stdio: 'ignore', env: { ...process.env, CI: '1' } });
 const s = spawn(process.execPath, [wr, 'dev', '--port', port, '--inspector-port', port + 1000, '--persist-to', dir, '--var', 'SETUP_CODE:TEST-CODE', '--var', 'CAMPAIGN_KEY:test-key', '--var', `TEST_SMTP:127.0.0.1:${port + 2000}`, '--var', `TEST_GRAPH:http://127.0.0.1:${port + 3000}`, '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'] });

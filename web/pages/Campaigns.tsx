@@ -25,15 +25,15 @@ function state(c: any): [string, string] {
 const reached = (n: Record<string, number> = {}) => (n.sent ?? 0) + (n.delivered ?? 0) + (n.read ?? 0);
 
 export function Campaigns({ tab: start }: { tab: string | null }) {
-  const l = useLoad<Overview>('campaigns'), [tab, set] = useState<'all' | 'lists' | 'stops' | 'connect'>((start as any) || 'all');
+  const { owner } = useStore(), l = useLoad<Overview>('campaigns'), [tab, set] = useState<'all' | 'lists' | 'stops' | 'connect'>((start as any) || 'all');
   return <><div className="head"><h1 className="grow">Campaigns</h1><A className="btn main-btn" to="/campaigns/new"><Icon n="plus" />New campaign</A></div>
-    <Tabs v={tab} set={set} opts={[['all', 'Campaigns'], ['lists', 'Contact lists'], ['stops', 'Asked to stop'], ['connect', 'Connections']]} />
+    <Tabs v={tab} set={set} opts={[['all', 'Campaigns'], ['lists', 'Contact lists'], ['stops', 'Asked to stop'], ...(owner ? [['connect', 'Connections'] as ['connect', string]] : [])]} />
     <Loading of={l}>{() => { const d = l.data!; return <>
       {tab === 'all' && (d.campaigns.length ? <div className="panel flush scroll"><table className="table cards"><thead><tr><th>Campaign</th><th>By</th><th>Next or last time</th><th className="num">Sent</th><th className="num">Failed</th><th>Status</th></tr></thead><tbody>{d.campaigns.map((c) => { const [t, k] = state(c), at = c.status === 'scheduled' ? c.send_at : c.last_at; return <tr key={c.id} className="go" onClick={() => nav('/campaigns/' + c.id)}><td className="strong"><A to={'/campaigns/' + c.id} onClick={(e) => e.stopPropagation()}>{c.name}</A>{c.prices === 'cost' && <> <Badge c="red">Cost prices</Badge></>}</td><td>{[c.whatsapp && 'WhatsApp', c.email && 'Email'].filter(Boolean).join(', ')}</td><td className="nowrap">{at ? niceTime(at) : ''}</td><td className="num" data-l="Sent">{reached(c.counts) || ''}</td><td className="num bad" data-l="Failed">{c.counts.failed || ''}</td><td><Badge c={k}>{t}</Badge></td></tr>; })}</tbody></table></div>
         : <div className="panel empty"><p>Send an offer, a flyer or your price list to all your customers at once. Choose who, what and when, and it goes out by itself.</p><A className="btn main-btn" to="/campaigns/new">Make the first campaign</A></div>)}
       {tab === 'lists' && <Lists d={d} done={l.reload} />}
       {tab === 'stops' && <Stops d={d} done={l.reload} />}
-      {tab === 'connect' && <><MailConnect d={d} done={l.reload} /><WaConnect d={d} done={l.reload} /></>}
+      {tab === 'connect' && owner && <><MailConnect d={d} done={l.reload} /><WaConnect d={d} done={l.reload} /></>}
     </>; }}</Loading></>;
 }
 
@@ -118,7 +118,7 @@ export function CampaignEdit({ id, copy }: { id?: string; copy?: string | null }
   return <Loading of={o}>{() => <Editor o={o.data!} reloadLists={o.reload} isNew start={blank()} />}</Loading>;
 }
 function Editor({ start, o, isNew, reloadLists }: { start: Campaign; o: Overview; isNew: boolean; reloadLists: () => void }) {
-  const { boot, toast } = useStore(), [first] = useState(start), [c, set] = useState(first), up = (x: Partial<Campaign>) => set((y) => ({ ...y, ...x })), a = c.audience, upA = (x: Partial<Audience>) => up({ audience: { ...a, ...x } });
+  const { boot, toast, owner, can } = useStore(), [first] = useState(start), [c, set] = useState(first), up = (x: Partial<Campaign>) => set((y) => ({ ...y, ...x })), a = c.audience, upA = (x: Partial<Audience>) => up({ audience: { ...a, ...x } });
   const [when, setWhen] = useState<'now' | 'later'>(first.send_at ? 'later' : 'now'), [at, setAt] = useState(toLocal(first.send_at && first.send_at > Date.now() ? first.send_at : Math.ceil((Date.now() + 36e5) / 36e5) * 36e5)), [hand, setHand] = useState(!!first.by_hand), [costOk, setCostOk] = useState(false);
   const [who, setWho] = useState<any>(null), [show, setShow] = useState(false), [newList, setNewList] = useState<ListRow | null>(null), [find, setFind] = useState(''), [saved, setSaved] = useState(false), file = useRef<HTMLInputElement>(null);
   useUnsaved(!saved && c !== first);
@@ -153,9 +153,9 @@ function Editor({ start, o, isNew, reloadLists }: { start: Campaign; o: Overview
 
     <section className="panel stack"><h2>2. How to send it</h2>
       <Check on={!!c.whatsapp} set={(v) => up({ whatsapp: v ? 1 : 0 })}>WhatsApp</Check>
-      {!!c.whatsapp && (o.wa ? <><Check on={hand} set={setHand}>I will send these from my own WhatsApp, one by one</Check>{auto && <p className="muted small">Meta checks the wording first. That can take up to 24 hours, so set the campaign a day early. Meta's charge is about US${(nWa * WA_USD).toFixed(2)} for {people(nWa)}.</p>}</> : <p className="note">WhatsApp Business is not connected, so the system prepares each message and tells you when it is time. You then press Send for each person in your own WhatsApp. To make it fully automatic, set up <A to="/campaigns?tab=connect">Connections</A>.</p>)}
+      {!!c.whatsapp && (o.wa ? <><Check on={hand} set={setHand}>I will send these from my own WhatsApp, one by one</Check>{auto && <p className="muted small">Meta checks the wording first. That can take up to 24 hours, so set the campaign a day early. Meta's charge is about US${(nWa * WA_USD).toFixed(2)} for {people(nWa)}.</p>}</> : <p className="note">WhatsApp Business is not connected, so the system prepares each message and tells you when it is time. You then press Send for each person in your own WhatsApp. {owner ? <>To make it fully automatic, set up <A to="/campaigns?tab=connect">Connections</A>.</> : 'The owner can make it fully automatic under Connections.'}</p>)}
       <Check on={!!c.email} set={(v) => up({ email: v ? 1 : 0 })}>Email</Check>
-      {!!c.email && !o.mail && <p className="note">Email is not connected yet. It is free with Gmail and takes about five minutes under <A to="/campaigns?tab=connect">Connections</A>. Until then you can save this as a draft.</p>}</section>
+      {!!c.email && !o.mail && <p className="note">Email is not connected yet. {owner ? <>It is free with Gmail and takes about five minutes under <A to="/campaigns?tab=connect">Connections</A>.</> : 'The owner can connect it under Connections.'} Until then you can save this as a draft.</p>}</section>
 
     <section className="panel stack"><h2>3. What to send</h2>
       {!!c.email && <F label="Email subject"><Text v={c.subject} set={(subject) => up({ subject })} maxLength={150} /></F>}
@@ -163,10 +163,10 @@ function Editor({ start, o, isNew, reloadLists }: { start: Campaign; o: Overview
       {c.message && wording && <p className="note">{wording}</p>}
       <div><p className="small strong">Flyer or picture</p>{c.media_id && <img src={'/m/' + c.media_id} alt="Flyer" style={{ maxWidth: 220, maxHeight: 260, display: 'block', borderRadius: 6, border: '1px solid var(--line)', margin: '6px 0' }} />}
         <div className="row"><button className="btn" onClick={() => file.current?.click()}>{c.media_id ? 'Change picture' : 'Add a picture'}</button>{c.media_id && <button className="btn danger" onClick={() => up({ media_id: null })}>Remove</button>}<input ref={file} type="file" accept="image/*" hidden aria-label="Picture" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; try { up({ media_id: (await post('campaign-media', { data: await shrink(f) })).id }); } catch (x) { toast((x as Error).message, true); } }} /></div></div>
-      <div className="stack"><p className="small strong">Price list</p><div><Seg<PriceKind> label="Price list" v={c.prices} set={setPrices} opts={[['none', 'None'], ['selling', 'Selling prices'], ['cost', 'My cost prices']]} /></div>
+      {can('prices.view') && <div className="stack"><p className="small strong">Price list</p><div><Seg<PriceKind> label="Price list" v={c.prices} set={setPrices} opts={[['none', 'None'], ['selling', 'Selling prices'], ...(can('costs.view') ? [['cost', 'My cost prices'] as [PriceKind, string]] : [])]} /></div>
         {c.prices !== 'none' && <><div className="chips"><button className={'chip' + (c.products.length ? '' : ' on')} onClick={() => up({ products: [] })}>Every product</button>{boot.products.filter((p) => p.active).map((p) => <button key={p.id} className={'chip' + (c.products.includes(p.id) ? ' on' : '')} aria-pressed={c.products.includes(p.id)} onClick={() => up({ products: toggle(c.products, p.id) })}>{p.name}</button>)}</div>
           {c.prices === 'cost' && <div className="note red stack"><b>These are the prices you pay your suppliers.</b><p>Anyone who gets this can work out your profit. They are sent as a private link that closes after 14 days, once only.</p><Check on={costOk} set={setCostOk}>Yes, let these people see my cost prices</Check></div>}
-          {tables.length ? <p className="muted small">Uses the {c.prices === 'cost' ? 'cost' : 'standard selling'} prices in the system at the moment it goes out. Special prices of a shop are not used.</p> : <p className="note">No {c.prices} prices are entered for these products yet. <A to="/products">Add them under Products, prices</A>.</p>}</>}</div></section>
+          {tables.length ? <p className="muted small">Uses the {c.prices === 'cost' ? 'cost' : 'standard selling'} prices in the system at the moment it goes out. Special prices of a shop are not used.</p> : <p className="note">No {c.prices} prices are entered for these products yet. <A to="/products">Add them under Products, prices</A>.</p>}</>}</div>}</section>
 
     <section className="panel stack"><h2>4. When</h2>
       <div className="row"><Seg label="When" v={when} set={(v) => { setWhen(v); if (v === 'now') up({ repeat: 'none' }); }} opts={[['now', 'Send now'], ['later', 'Choose a time']]} />{later && <input className="in" style={{ width: 'auto' }} type="datetime-local" aria-label="Day and time" value={at} min={toLocal(Date.now())} onChange={(e) => setAt(e.target.value)} />}</div>

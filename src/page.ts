@@ -1,5 +1,6 @@
 // What a person sees: the email, and the private page behind the link in every message, with its Stop button.
 import { type AppEnv, all, one, stmt } from './lib';
+import { cleanEmail, cleanPhone } from '../shared/campaign';
 import type { Content } from './sending';
 import { bytesOf } from './whatsapp';
 import { personal, type PriceTable } from '../shared/campaign';
@@ -37,9 +38,11 @@ export async function publicPage(env: AppEnv, req: Request, url: URL): Promise<R
   const c: Content = JSON.parse(s.content), logo = `<img src="/logo.png" alt="${esc(c.company.name)}" width="160">`;
   // Mail services press Stop by posting to this address, so opening the link by itself never stops anything.
   if (at![2] && req.method === 'POST') {
-    const mine = `SELECT address FROM campaign_sends WHERE run_id = ? AND person = ?`;
-    if (at![2] === 'stop') await stmt(env, `INSERT INTO opt_outs (address, how) SELECT address, 'person' FROM campaign_sends WHERE run_id = ? AND person = ? ON CONFLICT DO NOTHING`, s.run_id, s.person).run();
-    else await stmt(env, `DELETE FROM opt_outs WHERE how = 'person' AND address IN (${mine})`, s.run_id, s.person).run();
+    // Stop covers the person, not only the address this message went to: stopping by email also stops WhatsApp.
+    const [kind, who] = [s.person.slice(0, 2), s.person.slice(2)], known = kind === 'c:' ? await one(env, `SELECT phone, whatsapp, email, (SELECT value FROM settings WHERE key = 'prefs') prefs FROM customers WHERE id = ?`, who) : await one(env, 'SELECT phone, email FROM contacts WHERE id = ?', who);
+    const cc = JSON.parse(known?.prefs ?? '{}').countryCode || '94', mine = JSON.stringify([s.address, known && cleanPhone(known.whatsapp || known.phone, cc), known && cleanEmail(known.email)].filter(Boolean));
+    if (at![2] === 'stop') await stmt(env, `INSERT INTO opt_outs (address, how) SELECT DISTINCT value, 'person' FROM json_each(?) WHERE true ON CONFLICT DO NOTHING`, mine).run();
+    else await stmt(env, `DELETE FROM opt_outs WHERE how = 'person' AND address IN (SELECT value FROM json_each(?))`, mine).run();
     return at![2] === 'stop' ? wrap('Stopped', '', `${logo}<h1>You will not get these messages again</h1><p>${esc(c.company.name)} will not send you offers or price lists any more.</p><form method="post" action="/c/${s.id}/start"><button>That was a mistake, keep sending them</button></form>`)
       : wrap('Thank you', '', `${logo}<h1>Thank you</h1><p>You will keep getting messages from ${esc(c.company.name)}.</p>`);
   }

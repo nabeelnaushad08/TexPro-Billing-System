@@ -61,9 +61,9 @@ function MissingCosts({ rows, from, to, total, done }: { rows: Missing[]; from: 
 }
 
 interface CostLine { id: string; description: string; unit_label: string; unit_pcs: number; pcs: number; net_cents: number; cost_cents: number | null; std_cents: number | null }
-/** What one bill earned. Only owners see it, and it is never printed. */
+/** What one bill earned. Only people allowed to see costs see it, and it is never printed. */
 export function BillProfit({ id: iid }: { id: string }) {
-  const { owner } = useStore(), l = useLoad<CostLine[]>(owner ? `invoices/${iid}/costs` : null), [edit, setEdit] = useState<CostLine[] | null>(null);
+  const { can } = useStore(), owner = can('costs.view'), l = useLoad<CostLine[]>(owner ? `invoices/${iid}/costs` : null), [edit, setEdit] = useState<CostLine[] | null>(null);
   if (!owner || !l.data) return null;
   const known = l.data.filter((x) => x.cost_cents !== null), none = l.data.length - known.length, sales = known.reduce((a, x) => a + x.net_cents, 0), cost = known.reduce((a, x) => a + x.pcs * x.cost_cents!, 0), line = (t: string, v: string, c = '') => <div className="row"><span style={{ flex: 1 }}>{t}</span><b className={c}>{v}</b></div>;
   return <section className="panel"><h2>Profit on this bill</h2><div className="stack">

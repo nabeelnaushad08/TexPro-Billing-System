@@ -1,5 +1,6 @@
-import { type AppEnv, type Ctx, HttpError, all, audit, id, one, oneOf, ownerOnly, random, sameText, save, sha256, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, audit, id, one, oneOf, random, sameText, save, sha256, stmt, str } from './lib';
 import type { User } from '../shared/types';
+import { ALL, type Changes, JOBS, type Job, type Role, permsFor } from '../shared/access';
 
 // The browser runs the slow password stretching (PBKDF2, 600,000 rounds) and sends only its result, "key".
 // The server salts and hashes that result again. The password itself never leaves the person's device.
@@ -17,11 +18,19 @@ function username(v: unknown): string {
 }
 const secret = async (k: string) => { const salt = random(16); return { salt, hash: await sha256(salt + k) }; };
 
+const changes = (u: any): Changes => JSON.parse(u.perms || '{}');
+/** A database row as the rest of the system sees it. Never includes the password hash. */
+export function person(u: any): User {
+  const role: Role = u.role === 'owner' ? 'owner' : u.job;
+  return { id: u.id, username: u.username, name: u.name, role, perms: permsFor(role, changes(u)), phone: u.phone, works_for: u.works_for };
+}
+
 export async function currentUser(env: AppEnv, req: Request): Promise<User | null> {
   const token = new RegExp(`${COOKIE}=([0-9a-f]{64})`).exec(req.headers.get('cookie') ?? '')?.[1];
   if (!token) return null;
-  return one<User>(env, `SELECT u.id, u.username, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+  const u = await one(env, `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`, await sha256(token), Date.now());
+  return u && person(u);
 }
 const cookie = (value: string, age: number) => `${COOKIE}=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
 
@@ -55,7 +64,7 @@ export async function setup(env: AppEnv, req: Request, body: any): Promise<Respo
     await failed(env, keys);
     throw new HttpError(403, 'That set-up code is not right');
   }
-  const user: User = { id: crypto.randomUUID(), username: username(body.username), name: str(body.name, 'Your name', 80, true), role: 'owner' };
+  const user: User = { id: crypto.randomUUID(), username: username(body.username), name: str(body.name, 'Your name', 80, true), role: 'owner', perms: ALL, phone: '', works_for: 'company' };
   const s = await secret(key(body.key));
   const r = await stmt(env, `INSERT INTO users (id, username, name, role, salt, hash) SELECT ?,?,?,'owner',?,? WHERE NOT EXISTS (SELECT 1 FROM users)`,
     user.id, user.username, user.name, s.salt, s.hash).run();
@@ -73,7 +82,7 @@ export async function login(env: AppEnv, req: Request, body: any): Promise<Respo
     await failed(env, keys);
     throw new HttpError(401, 'Wrong username or password');
   }
-  return start(env, { id: u.id, username: u.username, name: u.name, role: u.role });
+  return start(env, person(u));
 }
 
 export async function logout(env: AppEnv, req: Request): Promise<Response> {
@@ -100,25 +109,28 @@ export async function changePassword(c: Ctx) {
 }
 
 export async function listUsers(c: Ctx) {
-  ownerOnly(c);
-  return all(c.env, 'SELECT id, username, name, role, active FROM users ORDER BY active DESC, name');
+  const seen = new Map((await all(c.env, 'SELECT user_id, max(at) at FROM audit WHERE user_id IS NOT NULL GROUP BY user_id')).map((x) => [x.user_id, x.at]));
+  return (await all(c.env, 'SELECT * FROM users ORDER BY active DESC, role, name')).map((u) => ({ ...person(u), active: u.active, last: seen.get(u.id) ?? null }));
 }
 export async function saveUser(c: Ctx) {
-  ownerOnly(c);
   const uid = id(c.params[0]);
-  const role = oneOf(c.body.role, ['owner', 'staff'] as const, 'Role');
+  const role = oneOf(c.body.role, ['owner', ...(Object.keys(JOBS) as Job[])] as const, 'Kind of login');
+  const phone = str(c.body.phone, 'Phone', 60), works = oneOf(c.body.works_for ?? 'company', ['company', 'third', 'tied'] as const, 'Works for');
+  const given = (c.body.changes ?? {}) as Record<string, unknown>;
+  if (typeof given !== 'object' || Object.entries(given).some(([k, v]) => !(ALL as string[]).includes(k) || (v !== 0 && v !== 1))) throw new HttpError(400, 'Permissions are not valid');
+  const db = role === 'owner' ? ['owner', 'manager', '{}'] : ['staff', role, JSON.stringify(given)];
   const name = str(c.body.name, 'Name', 80, true), active = c.body.active === 0 ? 0 : 1;
   const old = await one(c.env, 'SELECT * FROM users WHERE id = ?', uid);
   if (!old) {
     const s = await secret(key(c.body.key));
     await save(c.env, [
-      stmt(c.env, 'INSERT INTO users (id, username, name, role, salt, hash) VALUES (?,?,?,?,?,?)', uid, username(c.body.username), name, role, s.salt, s.hash),
+      stmt(c.env, 'INSERT INTO users (id, username, name, phone, works_for, role, job, perms, salt, hash) VALUES (?,?,?,?,?,?,?,?,?,?)', uid, username(c.body.username), name, phone, works, ...db, s.salt, s.hash),
       audit(c, 'Added user', name, uid),
     ]);
   } else {
     if (uid === c.user.id && (role !== 'owner' || !active)) throw new HttpError(400, 'You cannot remove your own owner access');
     const list = [
-      stmt(c.env, 'UPDATE users SET name = ?, role = ?, active = ? WHERE id = ?', name, role, active, uid),
+      stmt(c.env, 'UPDATE users SET name = ?, phone = ?, works_for = ?, role = ?, job = ?, perms = ?, active = ? WHERE id = ?', name, phone, works, ...db, active, uid),
       audit(c, 'Changed user', name, uid),
     ];
     if (c.body.key) {

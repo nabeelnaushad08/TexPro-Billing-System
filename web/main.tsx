@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import type { Alert } from '../shared/types';
 import { formatMoney } from '../shared/calc';
+import { type Perm, roleTitle } from '../shared/access';
 import { get, passwordKey, post } from './api';
 import { A, StoreContext, nav, useRoute, type Boot } from './store';
 import { F, Icon, Text } from './ui';
@@ -16,9 +17,10 @@ import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { CampaignEdit, CampaignPage, Campaigns } from './pages/Campaigns';
 
-const MENU: [string, string, string][] = [
-  ['/', 'Home', 'home'], ['/orders', 'Orders', 'orders'], ['/bills', 'Bills', 'bills'], ['/customers', 'Customers', 'people'], ['/cheques', 'Cheques', 'cheque'], ['/payments', 'Payments', 'pay'],
-  ['/stock', 'Stock', 'stock'], ['/buying', 'Buying orders', 'orders'], ['/suppliers', 'Suppliers', 'factory'], ['/products', 'Products, prices', 'products'], ['/expenses', 'Expenses', 'expense'], ['/campaigns', 'Campaigns', 'send'], ['/reports', 'Reports', 'report'], ['/settings', 'Settings', 'settings'],
+/** Address, name, picture, and who sees it: people with one of these permissions. The first four a person may see are also the phone's bottom bar. */
+const MENU: [string, string, string, Perm[]][] = [
+  ['/', 'Home', 'home', []], ['/orders', 'Orders', 'orders', ['orders.view']], ['/bills', 'Bills', 'bills', ['bills.view']], ['/customers', 'Customers', 'people', ['customers.view']], ['/cheques', 'Cheques', 'cheque', ['payments.view', 'suppliers.money']], ['/payments', 'Payments', 'pay', ['payments.view', 'suppliers.money']],
+  ['/stock', 'Stock', 'stock', ['stock.view']], ['/buying', 'Buying orders', 'orders', ['buying.view']], ['/suppliers', 'Suppliers', 'factory', ['suppliers.view']], ['/products', 'Products, prices', 'products', ['prices.view']], ['/expenses', 'Expenses', 'expense', ['expenses.edit']], ['/campaigns', 'Campaigns', 'send', ['campaigns.send']], ['/reports', 'Reports', 'report', ['reports.view']], ['/settings', 'Settings', 'settings', []],
 ];
 
 function page(path: string, q: URLSearchParams) {
@@ -42,6 +44,9 @@ function page(path: string, q: URLSearchParams) {
   return <div className="empty"><h1>This page does not exist</h1><A className="btn" to="/">Go to Home</A></div>;
 }
 
+/** What a person sees when they open an address they are not allowed to use, for example from an old bookmark. */
+const NoEntry = () => <div className="empty"><h1>This page is not open to you</h1><p className="muted">Ask the owner if you need it for your work.</p><A className="btn" to="/">Go to Home</A></div>;
+
 function Search() {
   const [t, setT] = useState(''), [r, setR] = useState<{ kind: string; id: string; title: string; detail: string }[] | null>(null);
   useEffect(() => {
@@ -50,7 +55,7 @@ function Search() {
     const h = setTimeout(() => get('search?q=' + encodeURIComponent(t.trim())).then((x) => live && setR(x), () => {}), 220);
     return () => { live = false; clearTimeout(h); };
   }, [t]);
-  const to = (x: { kind: string; id: string }) => (x.kind === 'cheque' ? '/cheques' : `/${x.kind}s/${x.id}`);
+  const to = (x: { kind: string; id: string }) => (x.kind.startsWith('cheque') ? '/cheques' : x.kind === 'buying' ? `/buying/${x.id}` : `/${x.kind}s/${x.id}`);
   return <div className="search" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setR(null); }}>
     <input className="in" type="search" placeholder="Find a customer, bill, order or cheque" aria-label="Find a customer, bill, order or cheque" value={t} onChange={(e) => setT(e.target.value)} />
     {r && <div className="drop">{r.length ? r.map((x) => <A key={x.kind + x.id} to={to(x)} onClick={() => { setT(''); setR(null); }}><b>{x.title}</b> <span className="muted small">&nbsp;{x.detail}</span></A>) : <p className="empty muted">Nothing found</p>}</div>}
@@ -104,16 +109,18 @@ function App() {
   if (state === 'down') return <div className="empty"><p>The system could not be reached. Check your internet connection.</p><button className="btn" onClick={begin}>Try again</button></div>;
   if (state !== 'in' || !boot) return <Login setup={state === 'setup'} done={begin} />;
   const on = (to: string) => (to === '/' ? path === '/' : path === to || path.startsWith(to + '/'));
-  return <StoreContext.Provider value={{ boot, reload, toast, owner: boot.user.role === 'owner' }}>
+  const can = (...any: Perm[]) => any.some((p) => boot.user.perms.includes(p)), menuFor = MENU.filter(([, , , need]) => !need.length || can(...need));
+  const allowed = !MENU.some(([to, , , need]) => to !== '/' && on(to) && need.length && !can(...need));
+  return <StoreContext.Provider value={{ boot, reload, toast, owner: boot.user.role === 'owner', can }}>
     <div className="app">
       <nav className={'side' + (menu ? ' open' : '')} aria-label="Main">
         <A to="/" className="logo"><img src="/logo.png" alt="TexPro Marketing" /></A>
-        {MENU.filter(([to]) => to !== '/campaigns' || boot.user.role === 'owner').map(([to, l, i]) => <A key={to} to={to} className={'item' + (on(to) ? ' on' : '')} onClick={() => setMenu(false)}><Icon n={i} />{l}</A>)}
-        <div className="who">{boot.user.name}<br /><button onClick={async () => { await post('logout').catch(() => {}); location.href = '/'; }}>Sign out</button></div>
+        {menuFor.map(([to, l, i]) => <A key={to} to={to} className={'item' + (on(to) ? ' on' : '')} onClick={() => setMenu(false)}><Icon n={i} />{l}</A>)}
+        <div className="who">{boot.user.name}<br />{roleTitle(boot.user.role)}<br /><button onClick={async () => { await post('logout').catch(() => {}); location.href = '/'; }}>Sign out</button></div>
       </nav>
-      <main className="main"><div className="top"><Search /><Bell alerts={alerts} /></div>{page(path, q)}</main>
+      <main className="main"><div className="top">{can('customers.view', 'orders.view', 'bills.view') && <Search />}<Bell alerts={alerts} /></div>{allowed ? page(path, q) : <NoEntry />}</main>
       <nav className="tabbar" aria-label="Quick">
-        {([['/', 'Home', 'home'], ['/orders', 'Orders', 'orders'], ['/bills', 'Bills', 'bills'], ['/customers', 'Customers', 'people']] as const).map(([to, l, i]) => <A key={to} to={to} className={on(to) ? 'on' : ''}><Icon n={i} />{l}</A>)}
+        {menuFor.slice(0, 4).map(([to, l, i]) => <A key={to} to={to} className={on(to) ? 'on' : ''}><Icon n={i} />{l}</A>)}
         <button onClick={() => setMenu(!menu)} aria-expanded={menu}><Icon n="menu" />More</button>
       </nav>
     </div>

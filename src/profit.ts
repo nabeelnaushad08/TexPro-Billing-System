@@ -1,6 +1,6 @@
 // Real cost and profit. Every bill line keeps the cost it had when it was billed, so a later cost change never moves a past profit.
 // A line without a cost is never counted as profit: it is reported as missing until someone gives its cost.
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, date, id, int, one, optId, ownerOnly, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, date, id, int, one, optId, save, stmt, str } from './lib';
 import { netCost } from '../shared/calc';
 
 const itemKey = (x: { product_id: string | null; row_group: string | null; col_group: string | null; description: string }) =>
@@ -30,7 +30,6 @@ const ITEM = 'l.product_id, l.row_group, l.col_group, CASE WHEN l.product_id IS 
 const RETURNS = `FROM payments WHERE void = 0 AND direction = 'in' AND method = 'return' AND date BETWEEN ? AND ?`;
 
 export async function profitReport(c: Ctx) {
-  ownerOnly(c);
   const r = [date(c.url.searchParams.get('from'), 'From'), date(c.url.searchParams.get('to'), 'To')];
   const [bills, lines, returns, expenses, bought, byProduct, byCustomer, missing, mSales, mReturns, mExpenses] = await Promise.all([
     one(c.env, `SELECT count(*) n, coalesce(sum(gross_cents),0) gross, coalesce(sum(discount_cents),0) discount, coalesce(sum(total_cents),0) sales FROM invoices i WHERE ${LIVE}`, ...r),
@@ -59,7 +58,6 @@ export async function profitReport(c: Ctx) {
 
 /** Gives a cost to lines that have none, on the bills of these dates. A cost that is already recorded is never touched here. */
 export async function fillCosts(c: Ctx) {
-  ownerOnly(c);
   const from = date(c.body.from, 'From'), to = date(c.body.to, 'To');
   const items = arr(c.body.items, 'Items', 500).map((x) => ({ p: optId(x.product_id, 'Product'), rg: optId(x.row_group), cg: optId(x.col_group), d: str(x.description, 'Description', 200), cost: int(x.cost, 'Cost', 0, 1e9) }));
   if (!items.length) throw new HttpError(400, 'Type at least one cost');
@@ -72,12 +70,10 @@ export async function fillCosts(c: Ctx) {
 }
 
 export async function invoiceCosts(c: Ctx) {
-  ownerOnly(c);
   return all(c.env, 'SELECT id, description, unit_label, unit_pcs, pcs, net_cents, cost_cents, std_cents FROM invoice_lines WHERE invoice_id = ? ORDER BY sort', id(c.params[0]));
 }
 /** Corrects the costs recorded on one bill. */
 export async function saveInvoiceCosts(c: Ctx) {
-  ownerOnly(c);
   const iid = id(c.params[0]), lines = arr(c.body.lines, 'Lines', 500).map((l) => ({ id: id(l.id), cost: l.cost === null ? null : int(l.cost, 'Cost', 0, 1e9) }));
   const have = new Set((await all(c.env, 'SELECT id FROM invoice_lines WHERE invoice_id = ?', iid)).map((x) => x.id));
   if (!lines.length || lines.some((l) => !have.has(l.id))) throw new HttpError(409, 'This bill was changed. Open it again to see the latest.');
