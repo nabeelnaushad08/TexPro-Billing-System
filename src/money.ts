@@ -126,8 +126,7 @@ export async function report(c: Ctx) {
   const [days, byCustomer, byProduct, totals, pays, expenses, purchases, short, sl] = await Promise.all([
     all(c.env, 'SELECT date, count(*) n, sum(total_cents) cents FROM invoices WHERE void = 0 AND date BETWEEN ? AND ? GROUP BY date ORDER BY date', ...r),
     all(c.env, 'SELECT c.id, c.name, c.town, count(*) n, sum(i.total_cents) cents FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.date BETWEEN ? AND ? GROUP BY c.id ORDER BY cents DESC', ...r),
-    all(c.env, `SELECT coalesce(p.name, 'Other items') name, l.product_id, l.row_group, l.col_group, max(l.description) description, sum(l.pcs) pcs, sum(l.net_cents) cents,
-      sum(CASE WHEN l.cost_cents IS NOT NULL THEN l.net_cents - l.pcs * l.cost_cents END) profit
+    all(c.env, `SELECT coalesce(p.name, 'Other items') name, l.product_id, l.row_group, l.col_group, max(l.description) description, sum(l.pcs) pcs, sum(l.net_cents) cents
       FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id LEFT JOIN products p ON p.id = l.product_id
       WHERE i.void = 0 AND i.date BETWEEN ? AND ? GROUP BY l.product_id, l.row_group, l.col_group, CASE WHEN l.product_id IS NULL THEN l.description END ORDER BY cents DESC`, ...r),
     one(c.env, 'SELECT count(*) n, coalesce(sum(gross_cents),0) gross, coalesce(sum(discount_cents),0) discount, coalesce(sum(total_cents),0) total FROM invoices WHERE void = 0 AND date BETWEEN ? AND ?', ...r),
@@ -138,7 +137,6 @@ export async function report(c: Ctx) {
       WHERE o.kind = 'customer' AND o.status <> 'cancelled' AND oc.supplied_pcs < oc.ordered_pcs AND o.date BETWEEN ? AND ? GROUP BY os.product_id, oc.row_id, oc.col_id ORDER BY pcs DESC LIMIT 200`, ...r),
     supplierLedgers(c.env),
   ]);
-  if (c.user.role !== 'owner') for (const p of byProduct) p.profit = null;
   const shortages = short.map(({ layout, ...s }) => {
     const l = JSON.parse(layout);
     return { ...s, row: l.rows.find((x: any) => x.id === s.r)?.label ?? '', col: l.cols.find((x: any) => x.id === s.c)?.label ?? '' };
