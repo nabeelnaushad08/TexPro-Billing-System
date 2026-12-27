@@ -62,4 +62,17 @@ await a.ok('PUT', `customers/${shop}/prices`, { prices: [{ product_id: 'panties'
 await a.ok('PUT', `invoices/${uid()}`, bill([{ ...lines[0], keep: 'customer' }, { ...lines[2], keep: 'customer' }], 168000)); assert.deepEqual(await prices(), { senorita: [10000, 1], panties: [5000, 0] });
 await a.ok('PUT', `customers/${shop}/prices`, { prices: [{ product_id: 'senorita', rg: 'white', cg: '40', price: 9000 }, { product_id: 'panties', rg: 's-l', cg: 'all', price: 4000, plus_discount: 1 }] }); assert.deepEqual(await prices(), { senorita: [9000, 1], panties: [4000, 1] });
 step('a special price is not discounted twice');
+
+// profit with a different discount on each line, shown or taken off the rates, and goods that come back
+{
+  const p = (await a.ok('GET', 'bootstrap')).products, day = '2026-01-10', prof = () => a.ok('GET', `reports/profit?from=${day}&to=${day}`), cost = { senorita: 7000, apsara: 15000, panties: 3000, 'school-socks': 6000 };
+  for (const [k, v] of Object.entries(cost)) { const l = lines.find((x) => x.product_id === k), x = p.find((y) => y.id === k); await a.ok('PUT', `products/${k}`, { ...x, buy_discount_bp: 0, prices: [{ rg: l.row_group, cg: l.col_group, price: l.rate_cents, list: v }] }); }
+  const b1 = uid(), spent = 12 * 31000; await a.ok('PUT', `invoices/${b1}`, bill(lines, total, { date: day }));
+  let r = await prof(); assert.deepEqual([r.gross, r.discount, r.sales, r.cost, r.profit], [540000, 27600, total, spent, total - spent]);
+  assert.deepEqual(Object.fromEntries(r.byProduct.map((x) => [x.product_id, x.sales - x.cost])), { senorita: 24000, apsara: 48000, panties: 24000, 'school-socks': 44400 });
+  await a.ok('PUT', `payments/${uid()}`, { direction: 'in', customer_id: shop, invoice_id: b1, date: day, notes: '', method: 'return', amount_cents: 57000, items: [{ product_id: 'apsara', row_group: 'white', col_group: '40', damaged: 0, value_cents: 57000, boxes: [{ r: 'white', c: '40', pcs: 3 }] }] });
+  r = await prof(); assert.deepEqual([r.returned, r.back, r.profit], [57000, 45000, total - spent - 12000]); assert.equal(r.byProduct.find((x) => x.product_id === 'apsara').returned, 57000);
+  await a.ok('PUT', `invoices/${uid()}`, bill(lines, total, { date: day, discount_show: 'hidden' })); r = await prof(); assert.equal(r.profit, 2 * (total - spent) - 12000); assert.equal(r.byProduct.reduce((x, y) => x + y.sales, 0), r.sales);
+}
+step('profit follows the discount of each line, and goods that come back at it');
 console.log('ALL PASSED');
