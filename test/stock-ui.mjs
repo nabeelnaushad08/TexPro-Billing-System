@@ -27,6 +27,9 @@ try {
   // goods come back: half a dozen good, two pieces damaged; 180 each after the discount
   await go('/bills'); await p.getByRole('link', { name: 'INV-0001' }).click(); await btn('Goods returned').click(); await dlg.getByRole('button', { name: 'Apsara', exact: true }).click(); await box('Apsara White 32').fill('0.5'); await btn('Damaged, not for sale').click(); await box('Apsara White 32').fill('0+2'); await p.waitForTimeout(200);
   assert.equal(await dlg.getByLabel('Amount (Rs)').inputValue(), '1,440'); await shot('return'); await btn('Save payment').click(); await p.getByText('Payment saved').waitFor(); await go('/payments'); await btn('RCP-0001').click(); await dlg.getByText('damaged').waitFor(); await shot('return-view');
+  // 24 sold at 180 that cost 150; 6 are back on the shelf and 2 are lost: 16 x 30 - 2 x 150
+  await go('/reports'); await p.getByText('Real cost of returned goods you can sell again').waitFor(); assert.match(await p.locator('tfoot').innerText(), /Real profit\s+180/); await p.getByText('had cost you Rs 300').waitFor(); await shot('profit');
+  await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(200); assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await shot('profit-phone'); await p.setViewportSize({ width: 1280, height: 900 });
 
   // one size: its history, and a correction with a reason
   await go('/stock?p=apsara'); await p.getByRole('button', { name: 'Apsara White 32: 9', exact: true }).click(); await dlg.getByText('INV-0001').first().waitFor(); await box('Really on the shelf').fill('8'); assert(await dlg.getByRole('button', { name: 'Save count' }).isDisabled());

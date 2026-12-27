@@ -29,6 +29,7 @@ Rules worth keeping:
 - A line written straight on a bill says its sizes in `invoice_lines.boxes`. Without them the line is listed on the Stock page until someone chooses them or counts again.
 - Every box in every count is kept in `stock_counts`, also when nothing was different. A count is refused if stock moved while counting.
 - Goods returned are in `return_items`, with the cost of the original bill when it is known. Damaged goods do not go back into stock.
+- In the profit, a return takes off its value and gives back the cost of goods that can be sold again. It counts on the day of the return, so an earlier month never moves.
 - Product pictures are shrunk on the device, kept in `product_pictures`, and shown on the screens only. Never add them to `web/docs.ts` or `web/print.ts`.
 - A delivery person gets only the deliveries given to them. What they collect becomes a payment once the office has it in hand, never before.
 - A discount is copied onto the bill when it is made: one percentage for the bill (`discount_value`) and, where a line differs, its own (`invoice_lines.discount_bp`). Changing a customer's usual discount never changes a bill.

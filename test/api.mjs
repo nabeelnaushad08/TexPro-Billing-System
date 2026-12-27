@@ -228,6 +228,41 @@ for (const g of [`reports/profit?from=${D}&to=${D}`, `invoices/${b1}/costs`]) aw
 await s.no(403, 'POST', 'reports/costs', {}); await s.no(403, 'POST', `invoices/${b1}/costs`, {});
 await a.ok('POST', `invoices/${b2}/void`, {}); assert.equal((await prof()).cost, 60 * 14400 + 30000 + 40000);
 step('costs can be filled in and corrected; returns, months and cancelled bills add up; staff see none of it');
+
+// goods that came back, on a later day than the sale
+{
+  const S = day(-50), R = day(-45), W = (n, value, x = {}) => ({ product_id: 'apsara', row_group: 'white', col_group: aps, damaged: 0, boxes: [{ r: 'white', c: '32', pcs: n }], value_cents: value, ...x });
+  const back = async (invoice_id, items, x = {}) => { const k = uid(); await s.ok('PUT', `payments/${k}`, { direction: 'in', customer_id: other, invoice_id, date: R, notes: '', method: 'return', amount_cents: items?.reduce((n, i) => n + i.value_cents, 0), items, ...x }); return k; };
+  const fig = (r) => [r.sales, r.unknown, r.returned, r.cost, r.back, r.out, r.profit], one = uid(), two = uid(), none = uid();
+  await cost(16000, 1000); await s.ok('PUT', `invoices/${one}`, mk([item(100, 20000)], 1800000, { date: S }));
+  const sold = await prof(S, S); assert.deepEqual(fig(sold), [1800000, 0, 0, 1440000, 0, 0, 360000]);
+  await cost(19000, 0); // today's cost must not touch what comes back from the old bill
+  // 10 good and 4 damaged, 180 each: the good ones give their 144 back, the damaged ones are lost
+  const r1 = await back(one, [W(10, 180000), W(4, 72000, { damaged: 1 })]);
+  q = await prof(R, R); assert.deepEqual(fig(q), [0, 0, 252000, 0, 144000, 0, -108000]); assert.equal(q.damaged, 4 * 14400); assert.equal(q.missingBack.length, 0);
+  assert.deepEqual(await prof(S, S), sold); // the month of the sale does not move
+  assert.deepEqual(q.byProduct.map((x) => [x.product_id, x.sales, x.returned, x.back]), [['apsara', 0, 252000, 144000]]); assert.deepEqual(q.byCustomer.map((x) => [x.id, x.returned, x.back]), [[other, 252000, 144000]]);
+  q = await prof(S, R); assert.equal(q.profit, 252000); assert.equal(q.profit, 86 * (18000 - 14400) - 4 * 14400); assert.deepEqual([q.byProduct.length, q.byCustomer.length], [1, 1]);
+  // a cost corrected on the bill counts for what came back from it too
+  const [l1] = await a.ok('GET', `invoices/${one}/costs`); await a.ok('POST', `invoices/${one}/costs`, { lines: [{ id: l1.id, cost: 14000 }] }); assert.equal((await prof(R, R)).back, 140000);
+  await a.ok('POST', `invoices/${one}/costs`, { lines: [{ id: l1.id, cost: 14400 }] });
+  // without a bill, or without saying what came back: full value, until a cost is given
+  await back(null, [W(5, 90000)]); await back(null, null, { amount_cents: 30000 });
+  q = await prof(R, R); assert.deepEqual([q.returned, q.back, q.unsaid], [372000, 144000, 30000]); assert.deepEqual(q.missingBack.map((x) => [x.product_id, x.pcs, x.sales, x.now_cost]), [['apsara', 5, 90000, 19000]]); assert.equal(q.missing.length, 0);
+  await a.ok('POST', 'reports/costs', { from: R, to: R, items: [{ product_id: 'apsara', row_group: 'white', col_group: aps, description: 'Apsara White', cost: 15000, back: true }] });
+  q = await prof(R, R); assert.deepEqual([q.back, q.missingBack.length], [144000 + 75000, 0]);
+  // the bill has the item at two costs: nobody can say which came back, so it asks
+  await s.ok('PUT', `invoices/${two}`, mk([item(10, 20000), item(10, 20000)], 360000, { date: S })); const ls = await a.ok('GET', `invoices/${two}/costs`); await a.ok('POST', `invoices/${two}/costs`, { lines: [{ id: ls[0].id, cost: 14000 }, { id: ls[1].id, cost: 16000 }] });
+  const r2 = await back(two, [W(2, 36000)]); assert.equal((await prof(R, R)).missingBack[0].pcs, 2); await a.ok('POST', `payments/${r2}/void`, {}); assert.equal((await prof(R, R)).missingBack.length, 0);
+  // the bill has no cost: the return is left out with its sale, and both count once the bill has a cost
+  await cost(null); await s.ok('PUT', `invoices/${none}`, mk([item(10, 20000)], 180000, { date: S })); await cost(19000, 0); const was = (await prof(S, R)).profit;
+  await back(none, [W(3, 54000)]); q = await prof(S, R); assert.equal(q.profit, was); assert.deepEqual([q.unknown, q.out, q.returnBills.map((x) => x.id)], [180000, 54000, [none]]);
+  await a.ok('POST', 'reports/costs', { from: S, to: S, items: [{ product_id: 'apsara', row_group: 'white', col_group: aps, description: 'x', cost: 15000 }] });
+  q = await prof(S, R); assert.deepEqual([q.unknown, q.out, q.returnBills.length], [0, 0, 0]); assert.equal(q.profit, was + 7 * 3000);
+  const add = (l) => l.reduce((n, x) => n + x.sales - x.unknown - x.returned - x.cost + x.back, 0); assert.equal(add(q.byCustomer), q.goods); assert.equal(add(q.byProduct) - q.unsaid, q.goods); assert.equal(q.months.reduce((n, x) => n + x.profit, 0), q.profit);
+  await a.ok('POST', `payments/${r1}/void`, {}); assert.equal((await prof(R, R)).back, 75000 + 45000);
+}
+step('goods that come back give their real cost back, damaged ones do not, and what is not known is said');
 // editing a finished bill
 {
   const stock = async () => Object.fromEntries((await s.ok('GET', 'stock')).map((x) => [`${x.product_id}|${x.r}|${x.c}`, x.pcs])), bal = async (c) => (await s.ok('GET', `customers/${c}`)).balance;
