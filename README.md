@@ -23,6 +23,7 @@ Rules worth keeping:
 - Each bill line keeps the real cost and standard price of its day. Changing a product's cost never moves a past profit.
 - A sale whose cost is not known is left out of the profit and reported as missing, never counted as profit.
 - Bills and payments are cancelled, never deleted.
+- A delivery person gets only the deliveries given to them. What they collect becomes a payment once the office has it in hand, never before.
 - Balances are worked out from the bills and payments each time, not stored.
 
 ## Run locally
@@ -39,6 +40,8 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
 
     npm test                          the arithmetic
     npm run test:api                  the server rules, on a throwaway database
+    node test/run.mjs deliveries      deliveries and who may see them (build first)
+    node test/run.mjs deliveries-ui   a delivery from the office to the phone and back (build first)
     npm run test:ui                   the real screens, in the installed Chrome
     npm run deploy                    checks, builds, updates the live database and goes live
 
