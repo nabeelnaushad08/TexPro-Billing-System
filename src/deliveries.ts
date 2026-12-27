@@ -219,3 +219,17 @@ export async function deliveryAlerts(env: AppEnv): Promise<Alert[]> {
   }
   return out;
 }
+
+/** Uses where the delivery person stood when they arrived as the exact place, for this delivery and the customer or supplier. */
+export async function keepSpot(c: Ctx) {
+  const d = await mine(c), table = d.customer_id ? 'customers' : 'suppliers';
+  need(c, d.customer_id ? 'customers.edit' : 'suppliers.edit');
+  const e = [...d.events!].reverse().find((x) => x.lat !== null && (x.what === 'done' || x.what === 'arrived'));
+  if (!e) throw new HttpError(409, 'The delivery person did not share where they were');
+  await save(c.env, [
+    stmt(c.env, 'UPDATE deliveries SET lat = ?, lng = ?, version = version + 1 WHERE id = ?', e.lat, e.lng, d.id),
+    stmt(c.env, `UPDATE ${table} SET lat = ?, lng = ? WHERE id = ?`, e.lat, e.lng, d.customer_id ?? d.supplier_id),
+    audit(c, 'Marked the exact place', d.place, d.id),
+  ]);
+  return load(c.env, d.id);
+}
