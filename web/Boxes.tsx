@@ -1,6 +1,6 @@
 // Choosing exact sizes: for a line written straight on a bill, and for goods that came back.
 import { useEffect, useState } from 'react';
-import { calcReturnValue, formatQty, groupLabel, summarise } from '../shared/calc';
+import { calcReturnValue, formatQty, groupLabel, lineRate, summarise, usualDiscount } from '../shared/calc';
 import type { Box, Cell, Invoice, Layout, Product } from '../shared/types';
 import { get } from './api';
 import { SheetGrid } from './SheetGrid';
@@ -36,7 +36,7 @@ export function ReturnedGoods({ inn, party, invoice, set, fixed }: { inn: boolea
     const on = bill?.lines.filter((l) => l.product_id === x.id && l.row_group === rg && l.col_group === cg) ?? [];
     if (on.length) return calcReturnValue(on.reduce((a, l) => a + l.net_cents!, 0), pcs, on.reduce((a, l) => a + l.pcs, 0));
     if (!inn) { const cost = x.prices.find((y) => y.rg === rg && y.cg === cg)?.cost ?? null; return cost === null ? null : cost * pcs; }
-    const rate = special.find((y) => y.product_id === x.id && y.rg === rg && y.cg === cg)?.price ?? x.prices.find((y) => y.rg === rg && y.cg === cg)?.price ?? null, off = x.discountable ? boot.customers.find((c) => c.id === party)?.discount_bp ?? 0 : 0;
+    const own = special.find((y) => y.product_id === x.id && y.rg === rg && y.cg === cg), rate = own?.price ?? x.prices.find((y) => y.rg === rg && y.cg === cg)?.price ?? null, shop = boot.customers.find((c) => c.id === party), off = lineRate(usualDiscount(shop, x, own), shop?.discount_bp ?? 0);
     return rate === null ? null : calcReturnValue(rate * pcs, 10000 - off, 10000);
   };
   const rows = Object.entries(grids).flatMap(([k, cells]) => {

@@ -21,8 +21,7 @@ export function billDoc(i: Invoice, details: Company, customer: Customer): Doc {
   });
   const totals: Extract<Block, { t: 'totals' }>['rows'] = [];
   if (shown) {
-    const pct = i.discount_show === 'full' && i.discount_mode === 'percent' ? ` ${formatPercent(i.discount_value)}%` : '';
-    totals.push({ label: 'Total', value: formatMoney(sum.gross) }, { label: `Discount${pct}${pct && sum.base !== sum.gross ? ` on ${formatMoney(sum.base)}` : ''}`, value: '- ' + formatMoney(sum.discount) });
+    totals.push({ label: 'Total', value: formatMoney(sum.gross) }, ...(i.discount_show === 'full' && sum.parts.length ? sum.parts.map((p) => ({ label: `Discount ${formatPercent(p.bp)}%${p.base !== sum.gross ? ` on ${formatMoney(p.base)}` : ''}`, value: '- ' + formatMoney(p.discount) })) : [{ label: 'Discount', value: '- ' + formatMoney(sum.discount) }]));
   }
   totals.push({ label: shown ? 'Amount to pay' : 'Total', value: 'Rs ' + formatMoney(sum.total), strong: true });
   const blocks: Block[] = [

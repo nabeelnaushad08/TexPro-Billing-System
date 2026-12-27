@@ -1,5 +1,5 @@
 import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, date, flag, id, int, list, mustHaveChanged, need, one, oneOf, optDate, optId, RECENT, save, stmt, str, wantsAll } from './lib';
-import { calcInvoice, formatMoney, formatPercent, found, niceDate, summarise, today } from '../shared/calc';
+import { calcInvoice, formatMoney, formatPercent, found, lineRate, niceDate, summarise, today } from '../shared/calc';
 import { customerLedgers, customerSums } from './ledger';
 import { lineCosts } from './profit';
 import { type Move, addMoves, checkBoxes, correction, layouts as productLayouts, undoMoves, unplaced } from './stock';
@@ -18,7 +18,7 @@ async function load(c: Ctx, iid: string): Promise<Invoice> {
   const env = c.env;
   const [i, lines, payments] = await Promise.all([
     one(env, 'SELECT i.*, o.number order_number, u.name made_by FROM invoices i LEFT JOIN orders o ON o.id = i.order_id LEFT JOIN users u ON u.id = i.created_by WHERE i.id = ?', iid),
-    all(env, `SELECT id, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, boxes
+    all(env, `SELECT id, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, discount_bp, boxes
       FROM invoice_lines WHERE invoice_id = ? ORDER BY sort`, iid),
     all(env, 'SELECT id, number, date, method, amount_cents, cheque_no, cheque_status FROM payments WHERE invoice_id = ? AND void = 0 ORDER BY date, number', iid),
   ]);
@@ -38,7 +38,7 @@ export async function invoiceVersions(c: Ctx) {
   return rows.map((r) => {
     const data = JSON.parse(r.data);
     if (!can(c, 'costs.view')) for (const l of data.lines) { delete l.cost_cents; delete l.std_cents; }
-    if (!can(c, 'customers.money')) for (const k of ['opening_cents', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']) delete data.customer[k];
+    if (!can(c, 'customers.money')) for (const k of ['opening_cents', 'discount_bp', 'discounts', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']) delete data.customer[k];
     return { ...r, data };
   });
 }
@@ -62,6 +62,7 @@ export async function saveInvoice(c: Ctx) {
     id: optId(l.id), sheet_id: optId(l.sheet_id), product_id: optId(l.product_id, 'Product'), row_group: optId(l.row_group), col_group: optId(l.col_group),
     description: str(l.description, 'Description', 200, true), unit_label: str(l.unit_label, 'Unit', 12, true), unit_pcs: int(l.unit_pcs, 'Unit', 1, 100000),
     pcs: int(l.pcs, 'Quantity', 1, 1e7), rate_cents: int(l.rate_cents, 'Rate', 0, 1e9), discountable: flag(l.discountable),
+    discount_bp: b.discount_mode === 'percent' && l.discountable && typeof l.discount_bp === 'number' && l.discount_bp !== b.discount_value ? int(l.discount_bp, 'Discount', 0, 10000) : null,
     keep: ['customer', 'standard'].includes(l.keep) ? (l.keep as string) : '', boxes: l.boxes as Box[] | null | undefined,
   }));
   if (!lines.length) throw new HttpError(400, 'Add at least one line');
@@ -139,7 +140,7 @@ export async function saveInvoice(c: Ctx) {
   let before: D1PreparedStatement | null = null, said = `Total ${formatMoney(sum.total)}`, orderMoves = false;
   if (old) {
     const [was, names, paid, others] = await Promise.all([
-      all(c.env, 'SELECT id, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, cost_cents, std_cents, boxes FROM invoice_lines WHERE invoice_id = ? ORDER BY sort', iid),
+      all(c.env, 'SELECT id, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, discount_bp, cost_cents, std_cents, boxes FROM invoice_lines WHERE invoice_id = ? ORDER BY sort', iid),
       all(c.env, 'SELECT * FROM customers WHERE id IN (?, ?)', old.customer_id, customer),
       one(c.env, 'SELECT count(*) n FROM payments WHERE invoice_id = ? AND void = 0', iid),
       one(c.env, 'SELECT count(*) n FROM invoices WHERE order_id = ? AND void = 0 AND id <> ? AND customer_id <> ?', orderId, iid, customer),
@@ -147,14 +148,19 @@ export async function saveInvoice(c: Ctx) {
     if (moved && paid.n && typeof b.move_payments !== 'boolean') throw new HttpError(409, 'A payment was received for this bill after you opened it. Open it again to see the latest.');
     // The order goes to the new customer too, unless another bill of the same order stays with someone else.
     orderMoves = moved && sheetIds.length > 0 && !others.n;
-    const { notes: _private, ...shop } = names.find((x) => x.id === old.customer_id)!;
+    const { notes: _private, details: _own, ...shop } = names.find((x) => x.id === old.customer_id)!;
     before = stmt(c.env, 'INSERT INTO invoice_versions (invoice_id, version, number, user_name, data) VALUES (?,?,?,?,?)', iid, old.version, old.number, c.user.name, JSON.stringify({ ...old, lines: was, customer: shop }));
-    const bill = (x: any) => JSON.stringify(x.map((l: any) => [l.description, l.unit_label, l.pcs, l.rate_cents, l.discountable]));
-    const discount = (mode: string, value: number) => (mode === 'percent' ? formatPercent(value) + '%' : 'Rs ' + formatMoney(value));
+    const bill = (x: any) => JSON.stringify(x.map((l: any) => [l.description, l.unit_label, l.pcs, l.rate_cents]));
+    // Every percentage on the bill, and how many lines have none when others do.
+    const discount = (mode: string, value: number, of: any[]) => {
+      if (mode !== 'percent') return 'Rs ' + formatMoney(value);
+      const rates = of.map((l) => lineRate(l, value)), some = [...new Set(rates)].filter(Boolean).sort((x, y) => y - x);
+      return some.length ? some.map((r) => `${formatPercent(r)}% on ${rates.filter((x) => x === r).length} of ${rates.length}`).join(', ') : 'none';
+    };
     const nameOf = (x: string) => names.find((y) => y.id === x)?.name;
     said = changes(
-      { ...old, customer: nameOf(old.customer_id), discount: discount(old.discount_mode, old.discount_value) },
-      { number: number ?? 'a new number', customer: nameOf(customer), title: head[0], date: head[2], due_date: head[3], discount: discount(d.mode, d.value), total_cents: sum.total },
+      { ...old, customer: nameOf(old.customer_id), discount: discount(old.discount_mode, old.discount_value, was) },
+      { number: number ?? 'a new number', customer: nameOf(customer), title: head[0], date: head[2], due_date: head[3], discount: discount(d.mode, d.value, lines), total_cents: sum.total },
       { number: ['Number'], customer: ['Customer'], title: ['Kind'], date: ['Date', niceDate], due_date: ['Pay before', niceDate], discount: ['Discount'], total_cents: ['Total', formatMoney] });
     const rest = [bill(was) !== bill(lines) && 'Items', old.notes !== head[10] && 'Note', (old.show_company !== head[1] || old.discount_show !== d.show) && 'What is printed'].filter(Boolean);
     said = [said, rest.length ? `${rest.join(', ')} changed` : ''].filter(Boolean).join('; ').slice(0, 1000);
@@ -176,8 +182,8 @@ export async function saveInvoice(c: Ctx) {
       bumpType(c.env, type),
     ];
   const f = (k: string) => `json_extract(value,'$.${k}')`;
-  list.push(stmt(c.env, `INSERT INTO invoice_lines (id, invoice_id, sort, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, cost_cents, std_cents, boxes)
-    SELECT ${f('id')}, ?1, ${['sort', 'sheet_id', 'product_id', 'row_group', 'col_group', 'description', 'unit_label', 'unit_pcs', 'pcs', 'rate_cents', 'amount', 'net', 'discountable', 'cost', 'std', 'boxes'].map(f).join(', ')} FROM json_each(?2)`, iid, JSON.stringify(rows)));
+  list.push(stmt(c.env, `INSERT INTO invoice_lines (id, invoice_id, sort, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, discount_bp, cost_cents, std_cents, boxes)
+    SELECT ${f('id')}, ?1, ${['sort', 'sheet_id', 'product_id', 'row_group', 'col_group', 'description', 'unit_label', 'unit_pcs', 'pcs', 'rate_cents', 'amount', 'net', 'discountable', 'discount_bp', 'cost', 'std', 'boxes'].map(f).join(', ')} FROM json_each(?2)`, iid, JSON.stringify(rows)));
   if (!old && sheetIds.length) {
     list.push(
       stmt(c.env, 'INSERT INTO invoice_sheets (sheet_id, invoice_id) SELECT value, ?1 FROM json_each(?2)', iid, JSON.stringify(sheetIds)),
@@ -224,9 +230,10 @@ export async function saveInvoice(c: Ctx) {
     list.push(stmt(c.env, `INSERT INTO prices (product_id, row_group, col_group, price_cents) SELECT ${f('product_id')}, ${f('row_group')}, ${f('col_group')}, ${f('rate_cents')} FROM json_each(?) WHERE true
       ON CONFLICT DO UPDATE SET price_cents = excluded.price_cents`, JSON.stringify(std)));
   }
+  // The next bill has to come out like this one, so the price remembers whether a discount came off it here.
   if (own.length) need(c, 'prices.special');
-  if (own.length) list.push(stmt(c.env, `INSERT INTO customer_prices (customer_id, product_id, row_group, col_group, price_cents) SELECT ?1, ${f('product_id')}, ${f('row_group')}, ${f('col_group')}, ${f('rate_cents')} FROM json_each(?2) WHERE true
-      ON CONFLICT DO UPDATE SET price_cents = excluded.price_cents`, customer, JSON.stringify(own)));
+  if (own.length) list.push(stmt(c.env, `INSERT INTO customer_prices (customer_id, product_id, row_group, col_group, price_cents, plus_discount) SELECT ?1, ${f('product_id')}, ${f('row_group')}, ${f('col_group')}, ${f('rate_cents')}, ${f('plus')} FROM json_each(?2) WHERE true
+      ON CONFLICT DO UPDATE SET price_cents = excluded.price_cents, plus_discount = excluded.plus_discount`, customer, JSON.stringify(own.map((r) => ({ ...r, plus: d.mode === 'percent' && lineRate(r, d.value) > 0 ? 1 : 0 })))));
   list.push(renumber
     ? stmt(c.env, `INSERT INTO audit (user_name, user_id, action, detail, ref_id) SELECT ?, ?, 'Changed bill', replace(?, 'a new number', number), id FROM invoices WHERE id = ?`, c.user.name, c.user.id, said, iid)
     : audit(c, old ? 'Changed bill' : 'Made bill', said, iid));
