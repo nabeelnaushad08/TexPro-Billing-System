@@ -31,4 +31,11 @@ for (let i = 0; i < N; i++) {
   if (!open) { inv('si' + i, 'SI-' + i, c, o, day(back), day(back - 30), total, total); lines.forEach((l) => line(...l)); ish(`${o}-0`, 'si' + i); ish(`${o}-1`, 'si' + i); if (rnd(10) < 9) pay('sp' + i, 'SR-' + i, c, day(Math.max(0, back - 20)), total); }
   for (let k = 0; k < 4; k++) aud('Sample', 'Changed order', '', o);
 }
+// Things a later version may add, so the backup test covers them: pictures, and a table with many columns.
+if (process.argv[4] === 'extra') {
+  db.exec(`CREATE TABLE zz_files (id TEXT PRIMARY KEY, data BLOB, note TEXT); CREATE TABLE zz_wide (${Array.from({ length: 60 }, (_, i) => 'c' + i).join(', ')})`);
+  const pic = q('INSERT INTO zz_files VALUES (?,?,?)'), wide = db.prepare(`INSERT INTO zz_wide VALUES (${'?,'.repeat(60).slice(0, -1)})`);
+  [0, 1, 29_999, 30_000, 30_001, 250_000, 700_000].forEach((n, i) => pic('p' + i, Uint8Array.from({ length: n }, () => rnd(256)), i % 2 ? null : 'රූපය ' + i));
+  for (let i = 0; i < 50; i++) wide.run(...Array.from({ length: 60 }, (_, k) => [null, i * k, i / 7, "o'k " + k, ''][k % 5]));
+}
 db.exec('COMMIT'); db.close(); console.log('seeded', N, 'orders,', Math.round(fs.statSync(path.join(d1, file)).size / 1e6), 'MB (before the log is folded in)');

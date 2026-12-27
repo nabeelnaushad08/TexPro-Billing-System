@@ -32,14 +32,20 @@ export async function plan(env: AppEnv): Promise<{ tables: Table[]; other: strin
   };
 }
 
-/** The next rows of a table as ready-made text. The database writes the JSON, so this server hardly works. */
+// The database allows 32 values in one function and 100 nested steps, so long lists are joined in groups of ten.
+const joined = (parts: string[], by: string): string => { const g: string[] = []; for (let i = 0; i < parts.length; i += 10) g.push(`(${parts.slice(i, i + 10).join(by)})`); return g.join(by); };
+/** One value as JSON. Pictures and other files become {"b":"hex"}. */
+const asJson = (c: string) => `CASE typeof(${c}) WHEN 'blob' THEN '{"b":"' || hex(${c}) || '"}' ELSE json_quote(${c}) END`;
+/**
+ * The next rows of a table as ready-made text. The database writes the JSON, so this server hardly works.
+ * It first chooses the rows by their size, then reads only those, so a table full of pictures is taken a few at a time.
+ */
 async function readRows(env: AppEnv, t: Table, after: number, room: number) {
-  const secret = t.name === 'settings' ? ` AND key NOT LIKE '\\_%' ESCAPE '\\'` : '';
+  const secret = t.name === 'settings' ? ` AND key NOT LIKE '\\_%' ESCAPE '\\'` : '', c = t.cols.map((x) => 't.' + q(x));
   return one<{ last: number | null; n: number; text: string | null }>(env, `
-    SELECT max(r) last, count(*) n, group_concat(j, char(10)) text FROM (
-      SELECT r, j, sum(length(j)) OVER (ORDER BY r) - length(j) before FROM (
-        SELECT rowid r, json_array(${t.cols.map(q).join(', ')}) j FROM ${q(t.name)} WHERE rowid > ?1${secret} ORDER BY rowid LIMIT 2000))
-    WHERE before < ?2`, after, room);
+    WITH sized AS (SELECT t.rowid r, ${joined(c.map((x) => `coalesce(length(${x}) * CASE typeof(${x}) WHEN 'blob' THEN 2 ELSE 1 END, 0) + 5`), ' + ')} size FROM ${q(t.name)} t WHERE t.rowid > ?1${secret} ORDER BY t.rowid LIMIT 2000),
+      chosen AS (SELECT r FROM (SELECT r, sum(size) OVER (ORDER BY r) - size before FROM sized) WHERE before < ?2)
+    SELECT max(r) last, count(*) n, group_concat(j, char(10)) text FROM (SELECT p.r, '[' || ${joined(c.map(asJson), " || ',' || ")} || ']' j FROM chosen p CROSS JOIN ${q(t.name)} t ON t.rowid = p.r ORDER BY p.r)`, after, room);
 }
 
 const gzip = async (text: string) => new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
@@ -50,7 +56,8 @@ export class BackupJob extends WorkflowEntrypoint<AppEnv, { id: string }> {
   async run(event: Readonly<WorkflowEvent<{ id: string }>>, step: WorkflowStep) {
     const env = this.env, bid = event.payload.id;
     const often = { retries: { limit: 5, delay: '10 seconds' as const, backoff: 'exponential' as const }, timeout: '5 minutes' as const };
-    const go = <T extends Rpc.Serializable<T>>(name: string, f: () => Promise<T>) => step.do(name, often, f);
+    const drive = { ...often, retries: { ...often.retries, limit: 3, delay: env.GOOGLE_TEST ? '1 second' as const : '20 seconds' as const } };
+    const go = <T extends Rpc.Serializable<T>>(name: string, f: () => Promise<T>) => step.do(name, name.startsWith('drive ') ? drive : often, f);
     try {
       let parts: Part[] = [], rows: Record<string, number> = {};
       for (let attempt = 1; ; attempt++) {

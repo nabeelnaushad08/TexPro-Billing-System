@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { today } from '../../shared/calc';
 import type { Paper } from '../../shared/types';
 import { get, newId, passwordKey, post, put } from '../api';
+import { BackupPanel } from './Backup';
 import { People } from './People';
 import { billDoc } from '../docs';
 import { print } from '../print';
@@ -61,6 +62,6 @@ function MeTab() {
 }
 function DataTab() {
   const l = useLoad<any[]>('activity'), { owner } = useStore();
-  return <>{owner && <section className="panel stack"><h2>Backup</h2><p>Save a copy of every customer, order, bill, payment and price to this computer. It holds private business details, so keep it somewhere safe.</p><div><Do className="btn main-btn" done="Backup saved in your Downloads" act={async () => save(new Blob([JSON.stringify(await get('backup'))], { type: 'application/json' }), `TexPro backup ${today()}.json`)}>Save a backup</Do></div></section>}
+  return <>{owner && <BackupPanel />}
     <section className="panel flush"><h2>What was done</h2><Loading of={l}>{() => <div className="scroll"><table className="table"><tbody>{l.data!.map((a) => <tr key={a.id}><td className="nowrap muted">{new Date(a.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</td><td>{a.user_name}</td><td className="strong">{a.action}</td><td>{a.detail}</td></tr>)}</tbody></table></div>}</Loading></section></>;
 }

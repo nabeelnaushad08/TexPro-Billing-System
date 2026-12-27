@@ -9,8 +9,8 @@ import * as profit from './profit';
 import * as push from './push';
 import * as bak from './backup';
 import * as drv from './gdrive';
-import * as asst from './assistant';
 export { BackupJob } from './backup';
+import { dashboard } from './dashboard';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
 // Every address says who may use it: 'any' signed-in person, only the 'owner', or people with (one of) the permissions named.
@@ -52,7 +52,7 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['PUT', `expenses/${ID}`, 'expenses.edit', mon.saveExpense],
   ['POST', `expenses/${ID}/void`, 'payments.remove', (c) => mon.voidRow(c, 'expenses')],
   ['GET', 'alerts', 'any', (c) => mon.alerts(c.env, c.user)],
-  ['GET', 'dashboard', 'any', mon.dashboard],
+  ['GET', 'dashboard', 'any', dashboard],
   ['GET', 'reports', 'reports.view', mon.report],
   ['GET', 'reports/profit', 'costs.view', profit.profitReport],
   ['POST', 'reports/costs', 'costs.view', profit.fillCosts],
@@ -68,11 +68,6 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', 'drive/connect', 'owner', drv.connectDrive],
   ['GET', 'drive/callback', 'owner', drv.driveCallback],
   ['POST', `drive/${ID}/remove`, 'owner', drv.removeDrive],
-  ['POST', 'assistant', 'any', asst.understand],
-  ['POST', 'assistant/hear', 'any', asst.hear],
-  ['GET', 'assistant/find', 'any', asst.find],
-  ['GET', 'assistant/setup', 'owner', asst.setupInfo],
-  ['PUT', 'assistant/setup', 'owner', asst.saveSetup],
   ['GET', 'push', 'any', push.pushKey],
   ['POST', 'push', 'any', push.subscribe],
 ] as [string, string, Who, Handler][]).map(([m, p, w, h]) => [m, new RegExp(`^/api/${p}$`), w, h]);
@@ -129,6 +124,10 @@ export default {
   async scheduled(event, env, ctx) {
     // Each trigger in wrangler.jsonc does its own work only.
     if (event.cron === '30 20 * * SAT') ctx.waitUntil(bak.startBackup(env, 'Automatic'));
-    if (event.cron === '30 2 * * *') ctx.waitUntil(Promise.all([push.morning(env), bak.catchUp(env)]));
+    // Every morning: if the weekly backup was missed or failed, it is made now.
+    if (event.cron === '30 2 * * *') ctx.waitUntil(bak.catchUp(env));
+    // 8:00 brings the day's work. 14:00 only reminds people whose urgent work is still waiting.
+    if (event.cron === '30 2 * * *') ctx.waitUntil(push.remind(env, false));
+    if (event.cron === '30 8 * * *') ctx.waitUntil(push.remind(env, true));
   },
 } satisfies ExportedHandler<AppEnv>;

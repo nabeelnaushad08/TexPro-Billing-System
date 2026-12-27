@@ -3,9 +3,9 @@
   "name": "texpro-billing-system",
   "main": "./src/index.ts",
   "compatibility_date": "2026-11-01",
-  // 02:30 UTC is 8:00 in the morning in Sri Lanka: sends the daily reminders.
+  // 02:30 UTC is 8:00 in the morning in Sri Lanka: the daily reminders. 08:30 UTC is 14:00: urgent work still waiting.
   // 20:30 UTC on Saturday is 2:00 on Sunday morning in Sri Lanka: makes the weekly backup.
-  "triggers": { "crons": ["30 2 * * *", "30 20 * * SAT"] },
+  "triggers": { "crons": ["30 2 * * *", "30 8 * * *", "30 20 * * SAT"] },
   // The database is in Singapore, so the server runs beside it: one long trip for each request instead of several.
   "placement": { "region": "aws:ap-southeast-1" },
   "ai": { "binding": "AI" },

@@ -26,13 +26,19 @@ function inOrder(tables) {
   tables.forEach(add); return out;
 }
 export function toSql({ head, rows }) {
-  const q = (s) => `"${s.replace(/"/g, '""')}"`, val = (v) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
+  const q = (s) => `"${s.replace(/"/g, '""')}"`, val = (v) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : typeof v === 'object' ? `X'${v.b}'` : `'${String(v).replace(/'/g, "''")}'`);
   const out = ['PRAGMA defer_foreign_keys = true;'];
   for (const t of inOrder(head.tables)) {
     out.push(t.sql + ';');
     const start = `INSERT INTO ${q(t.name)} (${[...t.cols, ...t.omit].map(q).join(', ')}) VALUES\n`; let some = [], size = 0;
     const flush = () => { if (some.length) out.push(start + some.join(',\n') + ';'); some = []; size = 0; };
-    for (const r of rows[t.name]) { const v = `(${[...r, ...t.omit.map(() => '')].map(val).join(',')})`; if (size + Buffer.byteLength(v) > 80_000 || some.length >= 400) flush(); some.push(v); size += Buffer.byteLength(v); }
+    for (const row of rows[t.name]) {
+      // Cloudflare takes at most 100 KB in one command, so a picture goes in piece by piece.
+      const big = []; const r = row.map((x, i) => { if (!x || typeof x !== 'object' || x.b.length <= 60_000) return x; big.push([t.cols[i], x.b.slice(60_000)]); return { b: x.b.slice(0, 60_000) }; });
+      const v = `(${[...r, ...t.omit.map(() => '')].map(val).join(',')})`; if (size + Buffer.byteLength(v) > 80_000 || some.length >= 400) flush(); some.push(v); size += Buffer.byteLength(v);
+      if (big.length) flush();
+      for (const [c, hex] of big) for (let i = 0; i < hex.length; i += 60_000) out.push(`UPDATE ${q(t.name)} SET ${q(c)} = CAST(${q(c)} || X'${hex.slice(i, i + 60_000)}' AS BLOB) WHERE rowid = (SELECT max(rowid) FROM ${q(t.name)});`);
+    }
     flush();
   }
   out.push(...head.other.map((s) => s + ';'));
