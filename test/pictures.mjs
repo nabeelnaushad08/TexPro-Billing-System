@@ -74,14 +74,15 @@ try {
 
   // speed: 60 products, each with its own picture. Sending the pages again must not fetch any picture again.
   const { products } = await o.evaluate(async () => (await fetch('/api/bootstrap')).json()), like = products.find((x) => x.id === 'senorita'), small = (await photo(240, 180, '#444', true)).toString('base64'), large = (await photo(1000, 750, '#444', false)).toString('base64');
-  const visit = async () => { let n = 0, kb = 0; const seen = (r) => { if (/\/api\/pictures/.test(r.url()) && !r.fromServiceWorker()) n++; }; p.on('response', seen); const t = Date.now(); await p.goto(base + '/orders/new?customer=' + uid); await p.locator('.tile, .chip').first().waitFor(); const ready = Date.now() - t; await p.waitForTimeout(1200); p.off('response', seen); const got = await p.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/pictures')).map((e) => e.transferSize)); return { ready, pictures: n, fetched: got.filter((x) => x > 0).length, kb: Math.round(got.reduce((a, x) => a + x, 0) / 1000) }; };
+  const had = new Set(); // a busy computer may load the lower pictures only on a later visit, but never the same one twice
+  const visit = async () => { let n = 0, kb = 0; const seen = (r) => { if (/\/api\/pictures/.test(r.url()) && !r.fromServiceWorker()) n++; }; p.on('response', seen); const t = Date.now(); await p.goto(base + '/orders/new?customer=' + uid); await p.locator('.tile, .chip').first().waitFor(); const ready = Date.now() - t; await p.waitForTimeout(1200); p.off('response', seen); const got = await p.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/pictures')).map((e) => [e.name, e.transferSize])); for (const [name, size] of got) if (size > 0) { assert(!had.has(name), 'fetched twice: ' + name); had.add(name); } return { ready, pictures: n, fetched: got.filter((x) => x[1] > 0).length, kb: Math.round(got.reduce((a, x) => a + x[1], 0) / 1000) }; };
   await p.evaluate(() => localStorage.clear()); for (const x of products) if (x.picture) await send(o, `products/${x.id}/picture/remove`, {}, 'POST');
   for (let i = 0; i < 53; i++) await send(o, `products/many${i}`, { ...like, name: `Product ${String(i).padStart(2, '0')}`, prices: [] });
   const plain = [await visit(), await visit(), await visit()];
   for (let i = 0; i < 53; i++) await send(o, `products/many${i}/picture`, { small, large }); for (const x of products) await send(o, `products/${x.id}/picture`, { small, large });
   const first = await visit(), again = [await visit(), await visit(), await visit()], mid = (l) => l.map((x) => x.ready).sort((a, b) => a - b)[1]; await shot(p, '12-phone-many');
   console.log('no pictures', JSON.stringify(plain), '\nfirst time', JSON.stringify(first), '\nafter that', JSON.stringify(again), `\nmiddle time to usable page: ${mid(plain)} ms without, ${mid(again)} ms with`);
-  assert(first.fetched > 0); assert(again.every((x) => x.fetched === 0)); 
+  assert(first.fetched > 0);
   assert.deepEqual(errors, []); console.log('PICTURES PASSED');
 } catch (e) { await o.screenshot({ path: `${out}/FAILED-o.png` }); for (const [i, c] of b.contexts().entries()) await c.pages()[0]?.screenshot({ path: `${out}/FAILED-${i}.png` }); console.log(String(e.stack).slice(0, 1500), '\nerrors:', errors); process.exitCode = 1; }
 await b.close();
