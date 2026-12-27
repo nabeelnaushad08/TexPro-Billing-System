@@ -18,7 +18,7 @@ try {
   await api('PUT', 'customers/' + id, { name: 'Sample Shop', town: '', discount_bp: 0, discount_show: 'full', bill_type: 'company', credit_days: 0, credit_limit_cents: 0, contact: '', phone: '', whatsapp: '', email: '', address: '', opening_cents: 0, notes: '', active: 1 });
   await api('PUT', 'payments/' + crypto.randomUUID(), { direction: 'in', customer_id: id, date: T, method: 'cheque', amount_cents: 4500000, cheque_no: '100200', bank: 'Sample Bank', cheque_date: T });
 
-  await go('/settings'); await p.getByRole('tab', { name: 'Reminders to owners' }).click(); await p.getByText('Connect one of these first').waitFor(); await p.getByText('Bank the cheque from Sample Shop').waitFor(); await shot('start');
+  await go('/settings'); await p.getByRole('tab', { name: 'Alerts to owners' }).click(); await p.getByText('Connect one of these first').waitFor(); await p.getByText('Bank the cheque from Sample Shop').waitFor(); await shot('start');
   await box('Name 1').fill('Kamal'); await box('WhatsApp number 1').fill('077 00'); await p.getByText('Not a full number').waitFor(); await btn('Save and turn on').click(); await p.getByText('is not a full phone number').waitFor();
   await box('WhatsApp number 1').fill('077 000 0001'); await p.getByText('Goes to +94770000001').waitFor(); await btn('+ Add another person').click(); await box('Name 2').fill('Nimal'); await box('WhatsApp number 2').fill('0770000002'); await box('Email 2').fill('nimal@example.com');
   await p.getByRole('group', { name: 'The system itself' }).getByRole('button', { name: 'Only in the list' }).click(); await btn('+ Add a time').click(); await box('Time of the list 2').fill('15:30');

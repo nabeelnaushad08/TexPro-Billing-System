@@ -38,7 +38,7 @@ Rules worth keeping:
 - Campaign messages are marked as sending before they go. One that may already have gone is reported, never sent again.
 - A person who presses Stop gets no campaign on any channel. Only that person can undo it.
 - Cost prices go out only after a clear yes by someone with `costs.view`, once, as a private link that closes after 14 days. They are never written in the message.
-- Business reminders go by themselves to the owners' WhatsApp numbers (`src/owners.ts`, `shared/owners.ts`), only to numbers the owner saved in Settings. `alert_told` remembers what was said, so nothing is told twice. A new reminder in `allAlerts()` reaches them without more work; give it a `key` if its wording changes while the matter stays the same.
+- Business reminders go by themselves to the owners (`src/owners.ts`, `shared/owners.ts`), only to numbers and emails the owner saved in Settings, and only in ways that cost nothing: Meta's own test number, an answer within 24 hours after the owner wrote, or email. Never add a way that Meta charges for. `alert_told` remembers what was said, so nothing is told twice. A new reminder in `allAlerts()` reaches them without more work; give it a `key` if its wording changes while the matter stays the same.
 - The fixed wording in `WORDING` is approved by Meta. Changing it makes new templates, and nothing goes out until Meta approves them.
 - WhatsApp is sent only through Meta's official service, or by hand from the person's own WhatsApp. Tools that drive a normal account get numbers banned.
 
@@ -67,7 +67,7 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
     npm run test:ui                   the real screens, in the installed Chrome
     npm run test:customers            usual discounts and customer details
     npm run test:roles                one login of each kind, and what each may open
-    npm run test:owners               reminders to the owners' WhatsApp, with a pretend WhatsApp service
+    npm run test:owners               free reminders to the owners, with a pretend WhatsApp and mail service
     npm run test:campaigns            campaigns, with pretend mail and WhatsApp services
     npm run test:pictures             pictures of products, from a phone photo to the order sheet
     npm run deploy                    checks, builds, updates the live database and goes live
