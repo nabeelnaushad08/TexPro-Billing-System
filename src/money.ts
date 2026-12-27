@@ -5,6 +5,7 @@ import { customerLedgers, supplierLedgers } from './ledger';
 import { broughtIn, lowStock, returnedGoods, undoMoves } from './stock';
 import { backupTrouble } from './backup';
 import { deliveryAlerts } from './deliveries';
+import { ownerTrouble } from './owners';
 import type { Alert, User } from '../shared/types';
 
 /** ?method=cheque gives every cheque ever, so an old one never drops off the list. */
@@ -109,9 +110,9 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
       UNION SELECT c.id, c.name, c.prices, c.problem FROM campaigns c WHERE c.problem <> '' AND c.status IN ('scheduled','done') AND c.send_at > ?
       UNION SELECT c.id, c.name, c.prices, t.reason FROM campaigns c JOIN wa_templates t ON t.name = c.wa_template WHERE t.state = 'rejected' AND (c.status = 'scheduled' OR EXISTS (SELECT 1 FROM campaign_runs r WHERE r.campaign_id = c.id AND r.status = 'sending'))`, Date.now() - 7 * 864e5),
   ]);
-  const trouble = await backupTrouble(env);
+  const [trouble, unsent] = await Promise.all([backupTrouble(env), ownerTrouble(env)]);
   const out: Alert[] = cheques.map((q) => ({
-    need: [q.direction === 'in' ? 'payments.view' : 'suppliers.money'], kind: q.direction === 'in' ? 'cheque' : 'cheque_out', level: q.cheque_date <= now ? 'now' : 'soon', amount: q.amount_cents, link: '/cheques',
+    need: [q.direction === 'in' ? 'payments.view' : 'suppliers.money'], kind: q.direction === 'in' ? 'cheque' : 'cheque_out', key: `cheque|${q.id}|${q.cheque_date}`, level: q.cheque_date <= now ? 'now' : 'soon', amount: q.amount_cents, link: '/cheques',
     text: q.direction === 'in' ? `Bank the cheque from ${q.name}` : `Your cheque to ${q.name} is due`,
     detail: `Cheque ${q.cheque_no}${q.bank ? ', ' + q.bank : ''}, dated ${niceDate(q.cheque_date)} (${when(q.cheque_date, now)})`,
   }));
@@ -122,6 +123,7 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     out.push({ kind, need: [who], level: (o.due_date ? o.due_date <= now : age >= 3) ? 'now' : 'soon', link: `/orders/${o.id}`, text: `${text} ${o.name}, ${o.number}`, detail: o.due_date ? `Needed ${when(o.due_date, now)}` : `Waiting for ${age} days` });
   }
   if (trouble) out.push({ need: [], kind: 'backup', level: 'now', link: '/settings?tab=data', text: 'Check the backup', detail: trouble });
+  if (unsent) out.push({ need: [], kind: 'whatsapp', level: 'now', link: '/settings?tab=whatsapp', text: 'Check the WhatsApp reminders', detail: unsent });
   const name = new Map(names.map((n) => [n.id, n.name]));
   for (const [cid, l] of ledgers) {
     const late = l.bills.filter((b) => b.due_date && b.due_date < now && l.paid.get(b.id)! < b.total);
@@ -130,13 +132,13 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
   const sizes = (n: number) => `${n} ${n === 1 ? 'size' : 'sizes'}`;
   for (const p of low) {
     // The low level is the owner's choice for each item. Without one there is nothing to remind about.
-    if (p.low_pcs > 0 && p.low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${sizes(p.low)} at or under the low level${p.empty ? `, ${p.empty} of them finished` : ''}` });
+    if (p.low_pcs > 0 && p.low) out.push({ need: ['stock.view'], kind: 'stock', key: `low|${p.id}|${p.empty ? 'finished' : ''}`, level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${sizes(p.low)} at or under the low level${p.empty ? `, ${p.empty} of them finished` : ''}` });
     if (p.wrong) out.push({ need: ['stock.count'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `Count ${p.name} again`, detail: `${sizes(p.wrong)} sold more than the system had` });
   }
-  for (const d of brought.pickups) out.push({ need: ['buying.edit'], kind: 'stock', level: 'now', link: d.order_id ? `/buying/${d.order_id}` : '/buying', text: `Take in the goods from ${d.place}`, detail: `${d.order_number ?? d.number} was collected. Stock goes up when you receive it` });
-  for (const r of brought.returns) out.push({ need: ['payments.edit'], kind: 'stock', level: 'now', link: `/customers/${r.customer_id}`, text: `Record the return from ${r.place}`, detail: `${r.number}: ${r.notes}` });
+  for (const d of brought.pickups) out.push({ need: ['buying.edit'], kind: 'stock', key: `pickup|${d.number}`, level: 'now', link: d.order_id ? `/buying/${d.order_id}` : '/buying', text: `Take in the goods from ${d.place}`, detail: `${d.order_number ?? d.number} was collected. Stock goes up when you receive it` });
+  for (const r of brought.returns) out.push({ need: ['payments.edit'], kind: 'stock', key: `return|${r.number}`, level: 'now', link: `/customers/${r.customer_id}`, text: `Record the return from ${r.place}`, detail: `${r.number}: ${r.notes}` });
   out.push(...await deliveryAlerts(env));
-  for (const h of hand) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });
+  for (const h of hand) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', key: `hand|${h.id}`, level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });
   for (const h of stuck) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `${h.name} needs you`, detail: h.problem });
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'now' ? -1 : 1));
 }

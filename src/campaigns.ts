@@ -5,6 +5,7 @@ import { type MailBox, type WaBox, lock, shown, unlock } from './vault';
 import { MailError, Smtp, compose } from './smtp';
 import { WaError, advanceTemplate, graph, templateFor } from './whatsapp';
 import { content, message, people } from './sending';
+import { reconnected } from './owners';
 import { type Audience, type Contact, cleanEmail, cleanPhone, templateProblem, toLocal } from '../shared/campaign';
 
 const ids = (v: unknown, name: string, max = 5000) => arr(v ?? [], name, max).map((x) => id(x, name));
@@ -169,7 +170,7 @@ export async function connectWhatsapp(c: Ctx) {
     open.shown = `${p.verified_name ?? ''} ${p.display_phone_number ?? ''}`.trim();
     await graph(c.env, token, `${open.wabaId}/message_templates?limit=1&fields=name`);
   } catch (e) { throw new HttpError(400, `WhatsApp did not accept these details: ${e instanceof WaError ? e.message : 'it could not be reached'}`); }
-  await save(c.env, [await lock(c.env, '_wa', open, { token, secret }), again(c, 'whatsapp'), audit(c, 'Connected WhatsApp Business', open.shown)]);
+  await save(c.env, [await lock(c.env, '_wa', open, { token, secret }), again(c, 'whatsapp'), ...reconnected(c.env), audit(c, 'Connected WhatsApp Business', open.shown)]);
   return { ok: true };
 }
 export async function disconnect(c: Ctx) {
