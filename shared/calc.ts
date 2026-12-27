@@ -1,6 +1,6 @@
 // All the arithmetic of the system. Money is whole cents and quantity is whole pieces, so nothing is ever a rounded float.
 // The browser uses this to show totals and the server uses the same code to check them before saving.
-import type { Cell, Company, DiscountShow, Layout, Line } from './types';
+import type { Cell, Company, Customer, DiscountShow, Layout, Line, OwnPrice, Product } from './types';
 
 /** a*b/d rounded half up, for non-negative whole numbers. */
 function mulDiv(a: number, b: number, d: number): number {
@@ -84,10 +84,14 @@ export function groupLabel(layout: Layout, rg: string, cg: string): string {
 }
 
 export interface Discount { mode: 'percent' | 'amount'; value: number; show: DiscountShow }
-type CalcLine = Pick<Line, 'pcs' | 'rate_cents' | 'discountable'>;
+type CalcLine = Pick<Line, 'pcs' | 'rate_cents' | 'discountable' | 'discount_bp'>;
+/** The percentage taken off one line: its own, or the one of the whole bill. */
+export const lineRate = (l: Pick<Line, 'discountable' | 'discount_bp'>, billBp: number) => (l.discountable ? l.discount_bp ?? billBp : 0);
 export interface Calculated {
   lines: { amount: number; net: number; netRate: number }[];
   gross: number; base: number; discount: number; total: number;
+  /** What each percentage on the bill comes to. Empty when the discount is an amount. */
+  parts: { bp: number; base: number; discount: number }[];
 }
 /**
  * Works out a bill. A shown discount is taken off the total. A hidden one is taken off each rate instead,
@@ -97,30 +101,51 @@ export function calcInvoice(lines: CalcLine[], d: Discount): Calculated {
   const amounts = lines.map((l) => l.pcs * l.rate_cents);
   const gross = amounts.reduce((a, b) => a + b, 0);
   const base = amounts.reduce((a, b, i) => a + (lines[i].discountable ? b : 0), 0);
-  if (d.show === 'hidden' && d.value > 0) {
-    if (d.mode !== 'percent') throw new Error('A hidden discount must be a percentage');
-    const out = lines.map((l, i) => {
-      const netRate = l.discountable ? mulDiv(l.rate_cents, 10000 - d.value, 10000) : l.rate_cents;
-      return { amount: amounts[i], net: netRate * l.pcs, netRate };
-    });
-    const total = out.reduce((a, l) => a + l.net, 0);
-    return { lines: out, gross, base, discount: gross - total, total };
+  if (d.mode === 'amount') {
+    if (d.show === 'hidden' && d.value > 0) throw new Error('A hidden discount must be a percentage');
+    if (d.value > base) throw new Error('The discount is more than the bill');
+    const net = share(amounts, lines.map((l) => !!l.discountable), d.value);
+    return { lines: lines.map((l, i) => ({ amount: amounts[i], net: net[i], netRate: l.rate_cents })), gross, base, discount: d.value, total: gross - d.value, parts: [] };
   }
-  const discount = d.mode === 'percent' ? mulDiv(base, d.value, 10000) : d.value;
-  if (discount > base) throw new Error('The discount is more than the bill');
-  // Share the discount over the lines for reports; running totals make the shares add up exactly.
-  let seen = 0, given = 0;
-  const out = lines.map((l, i) => {
-    let share = 0;
-    if (l.discountable && base > 0) {
-      seen += amounts[i];
-      const upTo = mulDiv(seen, discount, base);
-      share = upTo - given;
-      given = upTo;
+  const rates = lines.map((l) => lineRate(l, d.value)), groups = [...new Set(rates)].filter((bp) => bp > 0).sort((a, b) => b - a);
+  const out = lines.map((l, i) => ({ amount: amounts[i], net: amounts[i], netRate: l.rate_cents })), parts: Calculated['parts'] = [];
+  for (const bp of groups) {
+    const mine = rates.map((r) => r === bp), of = amounts.reduce((a, b, i) => a + (mine[i] ? b : 0), 0);
+    let off: number;
+    if (d.show === 'hidden') {
+      lines.forEach((l, i) => { if (mine[i]) { out[i].netRate = mulDiv(l.rate_cents, 10000 - bp, 10000); out[i].net = out[i].netRate * l.pcs; } });
+      off = of - out.reduce((a, l, i) => a + (mine[i] ? l.net : 0), 0);
+    } else {
+      off = mulDiv(of, bp, 10000);
+      share(amounts, mine, off).forEach((n, i) => { if (mine[i]) out[i].net = n; });
     }
-    return { amount: amounts[i], net: amounts[i] - share, netRate: l.rate_cents };
+    parts.push({ bp, base: of, discount: off });
+  }
+  const discount = parts.reduce((a, p) => a + p.discount, 0);
+  return { lines: out, gross, base, discount, total: gross - discount, parts };
+}
+/** Shares a discount over some of the lines for reports; running totals make the shares add up exactly. */
+function share(amounts: number[], mine: boolean[], discount: number): number[] {
+  const base = amounts.reduce((a, b, i) => a + (mine[i] ? b : 0), 0);
+  let seen = 0, given = 0;
+  return amounts.map((amount, i) => {
+    if (!mine[i] || !base) return amount;
+    seen += amount;
+    const upTo = mulDiv(seen, discount, base), net = amount - (upTo - given);
+    given = upTo;
+    return net;
   });
-  return { lines: out, gross, base, discount, total: gross - discount };
+}
+
+/**
+ * The discount a shop usually gets on one item, as it goes on a bill line. A special price is already what the shop pays,
+ * so nothing more comes off unless that price says so. That way a discount is never taken twice.
+ */
+export function usualDiscount(c: Pick<Customer, 'discounts'> | undefined, p: Pick<Product, 'id' | 'discountable'> | undefined, own?: Pick<OwnPrice, 'plus_discount'>): { discountable: number; discount_bp: number | null } {
+  if (!p) return { discountable: 1, discount_bp: null };
+  const set = c?.discounts[p.id];
+  if (own && !own.plus_discount) return { discountable: 0, discount_bp: null };
+  return set === undefined ? { discountable: p.discountable, discount_bp: null } : { discountable: set ? 1 : 0, discount_bp: set || null };
 }
 
 export interface LedgerBill { id: string; date: string; due_date: string | null; total: number }

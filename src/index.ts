@@ -38,6 +38,7 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', 'customers/balances', 'customers.money', cat.customerBalances],
   ['GET', `customers/${ID}`, 'customers.view', cat.customerDetail],
   ['PUT', `customers/${ID}`, 'customers.edit', cat.saveCustomer],
+  ['PUT', `customers/${ID}/discounts`, 'customers.money', cat.saveCustomerDiscounts],
   ['GET', `customers/${ID}/prices`, 'prices.view', cat.customerPrices],
   ['PUT', `customers/${ID}/prices`, 'prices.special', cat.saveCustomerPrices],
   ['GET', 'suppliers/balances', 'suppliers.money', cat.supplierBalances],
