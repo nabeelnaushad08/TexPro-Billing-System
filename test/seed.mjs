@@ -16,7 +16,7 @@ const cust = q('INSERT INTO customers (id,name,town,phone,credit_days) VALUES (?
   inv = q(`INSERT INTO invoices (id,number,type_key,title,show_company,customer_id,order_id,date,due_date,discount_mode,discount_show,gross_cents,discount_cents,total_cents) VALUES (?,?,'company','INVOICE',1,?,?,?,?,'percent','full',?,0,?)`),
   line = q('INSERT INTO invoice_lines (id,invoice_id,sort,sheet_id,product_id,row_group,col_group,description,unit_label,unit_pcs,pcs,rate_cents,amount_cents,net_cents,cost_cents) VALUES (?,?,?,?,?,?,?,?,?,12,?,?,?,?,?)'),
   ish = q('INSERT INTO invoice_sheets VALUES (?,?)'), pay = q(`INSERT INTO payments (id,number,direction,customer_id,date,method,amount_cents) VALUES (?,?,'in',?,?,'cash',?)`), mv = q(`INSERT INTO stock_moves (product_id,row_id,col_id,pcs,reason,ref_id,date) VALUES (?,?,?,?,'sale',?,?)`),
-  aud = q('INSERT INTO audit (user_name,action,detail,ref_id) VALUES (?,?,?,?)');
+  aud = q('INSERT INTO audit (user_name,action,detail,ref_id,at) VALUES (?,?,?,?,?)');
 for (let i = 0; i < 300; i++) cust('sc' + i, `Sample Shop ${i}`, 'Town ' + (i % 25), '0110000' + i);
 for (let i = 0; i < N; i++) {
   const back = Math.floor(((N - i) / N) * 1000), c = 'sc' + rnd(300), o = 'so' + i, open = i > N - 40;
@@ -26,10 +26,10 @@ for (let i = 0; i < N; i++) {
     const p = prods[rnd(prods.length)], id = `${o}-${k}`; sh(id, o, p.id, p.name, p.layout, 'Doz', k);
     const seen = new Set();
     for (let x = 0; x < 9; x++) { const r = p.l.rows[rnd(p.l.rows.length)], cc = p.l.cols[rnd(p.l.cols.length)]; if (r.blank || seen.has(r.id + cc.id)) continue; seen.add(r.id + cc.id); const pcs = 12 * (1 + rnd(9)); cell(id, r.id, cc.id, pcs, open ? null : pcs); if (!open) mv(p.id, r.id, cc.id, -pcs, 'si' + i, day(back)); }
-    for (let x = 0; x < 2; x++) { const pcs = 12 * (1 + rnd(20)), rate = 100 * (100 + rnd(150)); total += pcs * rate; lines.push([`${id}l${x}`, 'si' + i, k * 2 + x, null, p.id, p.l.rowGroups[0].id, p.l.colGroups[0].id, p.name, 'Doz', pcs, rate, pcs * rate, pcs * rate, rate - 2000]); }
+    for (let x = 0; x < 2; x++) { const pcs = 12 * (1 + rnd(20)), rate = 100 * (100 + rnd(150)); total += pcs * rate; lines.push([`${id}l${x}`, 'si' + i, k * 2 + x, rnd(10) ? id : null, p.id, p.l.rowGroups[0].id, p.l.colGroups[0].id, p.name, 'Doz', pcs, rate, pcs * rate, pcs * rate, rate - 2000]); }
   }
   if (!open) { inv('si' + i, 'SI-' + i, c, o, day(back), day(back - 30), total, total); lines.forEach((l) => line(...l)); ish(`${o}-0`, 'si' + i); ish(`${o}-1`, 'si' + i); if (rnd(10) < 9) pay('sp' + i, 'SR-' + i, c, day(Math.max(0, back - 20)), total); }
-  for (let k = 0; k < 4; k++) aud('Sample', 'Changed order', '', o);
+  for (let k = 0; k < 4; k++) aud('Sample', 'Changed order', '', o, day(back) + 'T06:00:00.000Z');
 }
 // Things a later version may add, so the backup test covers them: pictures, and a table with many columns.
 if (process.argv[4] === 'extra') {

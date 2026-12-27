@@ -117,7 +117,7 @@ export async function saveProduct(c: Ctx) {
   const before = new Map((await all(c.env, 'SELECT row_group rg, col_group cg, cost_cents cost FROM prices WHERE product_id = ?', pid)).map((x) => [`${x.rg}|${x.cg}`, x.cost]));
   const moved = prices.filter((p) => (before.get(`${p.rg}|${p.cg}`) ?? null) !== p.cost).length;
   // A size that still has stock cannot be taken off the sheet, or those pieces would drop out of sight.
-  const left = (await all(c.env, 'SELECT row_id r, col_id c FROM stock_moves WHERE product_id = ? GROUP BY 1,2 HAVING sum(pcs) <> 0', pid)).filter((x) => !layout.rows.some((r) => r.id === x.r) || !layout.cols.some((k) => k.id === x.c));
+  const left = (await all(c.env, 'SELECT row_id r, col_id c FROM stock_levels WHERE product_id = ? AND pcs <> 0', pid)).filter((x) => !layout.rows.some((r) => r.id === x.r) || !layout.cols.some((k) => k.id === x.c));
   if (left.length) {
     const was: Layout = JSON.parse((await one(c.env, 'SELECT layout FROM products WHERE id = ?', pid)).layout), gone = left.filter((x) => was.rows.some((r) => r.id === x.r) && was.cols.some((k) => k.id === x.c));
     if (gone.length) throw new HttpError(409, `${was.rows.find((r) => r.id === gone[0].r)!.label} ${was.cols.find((k) => k.id === gone[0].c)!.label} still has stock. Count it as 0 on the Stock page before taking it off the sheet.`);
@@ -191,7 +191,7 @@ export const customerPrices = (c: Ctx) =>
   all(c.env, 'SELECT product_id, row_group rg, col_group cg, price_cents price FROM customer_prices WHERE customer_id = ?', id(c.params[0]));
 
 export async function customerBalances(c: Ctx) {
-  return (await customerSums(c.env, today())).map(({ name, late, ...x }) => x);
+  return (await customerSums(c.env, today())).map(({ name, late, dues, ...x }) => x);
 }
 export async function supplierBalances(c: Ctx) {
   return [...(await supplierLedgers(c.env))].map(([sid, x]) => ({ id: sid, balance: x.balance, pending: x.pending, billed: x.billed }));
@@ -247,14 +247,24 @@ export async function activity(c: Ctx) {
 export async function search(c: Ctx) {
   const q = str(c.url.searchParams.get('q'), 'Search', 60);
   if (q.length < 2) return [];
-  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
-  const rows = await all(c.env, `
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`, up = q.toUpperCase(), n = /^\d{1,9}$/.test(q) ? Number(q) : -1;
+  /**
+   * Bills, orders and cheques to look through. First the newest 200, and any older one whose number starts with what was typed
+   * or is that number ("12" finds S-0012): these are found through the index. Only when nothing at all is found is every record read.
+   */
+  const from = (table: string, col: string, every: boolean) => (every ? table : `(SELECT * FROM ${table} WHERE rowid IN (SELECT rowid FROM (SELECT rowid FROM ${table} ORDER BY rowid DESC LIMIT 200)
+    UNION SELECT rowid FROM (SELECT rowid FROM ${table} WHERE ${col} >= ?2 AND ${col} < ?2 || char(65535) LIMIT 50)
+    UNION SELECT rowid FROM ${table} WHERE ${col} IN (SELECT prefix || printf('%04d', ?3) FROM bill_types UNION SELECT prefix || printf('%04d', ?3) FROM counters)))`);
+  const look = (every: boolean) => all(c.env, `
     SELECT * FROM (SELECT 'customer' kind, id, name title, town || CASE WHEN phone <> '' THEN '  ' || phone ELSE '' END detail FROM customers WHERE name LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\' OR town LIKE ?1 ESCAPE '\\' LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT 'bill', i.id, i.number, c.name || CASE WHEN i.void THEN '  cancelled' ELSE '' END || CASE WHEN i.number NOT LIKE ?1 ESCAPE '\\' THEN '  had this number before' ELSE '' END FROM invoices i JOIN customers c ON c.id = i.customer_id
-      WHERE i.number LIKE ?1 ESCAPE '\\' OR i.id IN (SELECT invoice_id FROM invoice_versions WHERE number LIKE ?1 ESCAPE '\\') ORDER BY i.date DESC LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT CASE WHEN o.kind = 'supplier' THEN 'buying' ELSE 'order' END, o.id, o.number, coalesce(c.name, s.name) FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.number LIKE ?1 ESCAPE '\\' ORDER BY o.date DESC LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT CASE WHEN p.direction = 'in' THEN 'cheque' ELSE 'cheque_out' END, p.id, 'Cheque ' || p.cheque_no, coalesce(c.name, s.name) FROM payments p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.cheque_no LIKE ?1 ESCAPE '\\' AND p.void = 0 LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT 'supplier', id, name, phone FROM suppliers WHERE name LIKE ?1 ESCAPE '\\' LIMIT 4)`, like);
+    UNION ALL SELECT * FROM (SELECT 'bill', i.id, i.number, c.name || CASE WHEN i.void THEN '  cancelled' ELSE '' END || CASE WHEN i.number NOT LIKE ?1 ESCAPE '\\' THEN '  had this number before' ELSE '' END FROM (
+        SELECT id, number, customer_id, void, date FROM ${from('invoices', 'number', every)} WHERE number LIKE ?1 ESCAPE '\\'
+        UNION SELECT id, number, customer_id, void, date FROM invoices WHERE id IN (SELECT invoice_id FROM invoice_versions WHERE number LIKE ?1 ESCAPE '\\')) i JOIN customers c ON c.id = i.customer_id ORDER BY i.date DESC LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT CASE WHEN o.kind = 'supplier' THEN 'buying' ELSE 'order' END, o.id, o.number, coalesce(c.name, s.name) FROM ${from('orders', 'number', every)} o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.number LIKE ?1 ESCAPE '\\' ORDER BY o.date DESC LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT CASE WHEN p.direction = 'in' THEN 'cheque' ELSE 'cheque_out' END, p.id, 'Cheque ' || p.cheque_no, coalesce(c.name, s.name) FROM ${from('payments', 'cheque_no', every)} p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.cheque_no LIKE ?1 ESCAPE '\\' AND p.void = 0 LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT 'supplier', id, name, phone FROM suppliers WHERE name LIKE ?1 ESCAPE '\\' LIMIT 4)`, like, ...(every ? [] : [up, n]));
+  let rows = await look(false);
+  if (!rows.length && q.length >= 3) rows = await look(true);
   const see: Record<string, Perm> = { customer: 'customers.view', bill: 'bills.view', order: 'orders.view', buying: 'buying.view', cheque: 'payments.view', cheque_out: 'suppliers.money', supplier: 'suppliers.view' };
   return rows.filter((r) => can(c, see[r.kind]));
 }

@@ -7,11 +7,11 @@ import fs from 'node:fs';
 const [name, ...rest] = process.argv.slice(2), port = Number(process.env.TEST_PORT) || 20000 + Math.floor(Math.random() * 20000), dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
 fs.rmSync(dir, { recursive: true, force: true });
 execFileSync(process.execPath, [wr, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir], { stdio: 'ignore', env: { ...process.env, CI: '1' } });
-if (['speed', 'backup'].includes(name)) console.log(execFileSync(process.execPath, ['--no-warnings', 'test/seed.mjs', dir, ...(name === 'backup' ? ['300', 'extra'] : [])]).toString().trim());
-const s = spawn(process.execPath, [wr, 'dev', '--port', port, '--inspector-port', port + 1000, '--persist-to', dir, '--var', 'SETUP_CODE:TEST-CODE', '--var', 'CAMPAIGN_KEY:test-key', '--var', `TEST_SMTP:127.0.0.1:${port + 2000}`, '--var', `TEST_GRAPH:http://127.0.0.1:${port + 3000}`, '--var', `GOOGLE_TEST:http://localhost:${port + 4000}`, '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'] });
+if (['speed', 'backup', 'usage', 'probe'].includes(name)) console.log(execFileSync(process.execPath, ['--no-warnings', 'test/seed.mjs', dir, ...(name === 'backup' ? ['300', 'extra'] : [])]).toString().trim());
+const s = spawn(process.execPath, [wr, 'dev', ...(['usage', 'probe'].includes(name) ? ['test/metered.ts'] : []), '--port', port, '--inspector-port', port + 1000, '--persist-to', dir, '--var', 'SETUP_CODE:TEST-CODE', '--var', 'CAMPAIGN_KEY:test-key', '--var', `TEST_SMTP:127.0.0.1:${port + 2000}`, '--var', `TEST_GRAPH:http://127.0.0.1:${port + 3000}`, '--var', `GOOGLE_TEST:http://localhost:${port + 4000}`, '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; for (const o of [s.stdout, s.stderr]) o.on('data', (d) => (log += d));
 const url = `http://localhost:${port}`;
-for (let i = 0; i < 150; i++) { try { if ((await fetch(url + '/api/health')).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }
+for (let i = 0; i < 150; i++) { try { if ((await fetch(url + '/api/health', { signal: AbortSignal.timeout(3000) })).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }
 const t = spawn(process.execPath, ['--no-warnings', `test/${name}.mjs`, url, ...rest], { stdio: 'inherit' });
 const code = await new Promise((r) => t.on('exit', r));
 const bad = log.split('\n').filter((l) => /Request failed|Reminder failed|Campaign step failed|Uncaught/.test(l) && !/Google Drive refused/.test(l)); if (bad.length) console.log(bad.join('\n'));

@@ -7,11 +7,11 @@ import { Pic, PicZoom, ProductPick } from '../Picture';
 import { Share } from '../Share';
 import { OrderDeliveries } from './Deliveries';
 import { cellOf, type Mode, SheetGrid, SheetSummary } from '../SheetGrid';
-import { A, Loading, nav, unsaved, useLoad, useRoute, useStore, useUnsaved } from '../store';
+import { A, Loading, nav, unsaved, useList, useLoad, useRoute, useStore, useUnsaved } from '../store';
 import { blankCustomer, Check, CustomerPick, Do, F, Icon, Modal, OrderBadge, Seg, Text } from '../ui';
 
 export function OrderList({ kind }: { kind: 'customer' | 'supplier' }) {
-  const { q } = useRoute(), l = useLoad<any[]>('orders?kind=' + kind), [find, setFind] = useState(''), [show, setShow] = useState(q.get('show') ?? 'active'), { can } = useStore();
+  const { q } = useRoute(), [find, setFind] = useState(''), [show, setShow] = useState(q.get('show') ?? 'active'), { can } = useStore(), l = useList('orders?kind=' + kind, find.trim().length > 1 || show === 'cancelled', 100);
   const base = kind === 'customer' ? '/orders' : '/buying', now = today(), buy = kind === 'supplier';
   const active = buy ? ['open', 'sent'] : ['open', 'checked', 'billed'];
   const rows = (l.data ?? []).filter((o) => (show === 'all' || (show === 'active' ? active.includes(o.status) : o.status === show)) && `${o.number} ${o.party_name} ${o.town}`.toLowerCase().includes(find.toLowerCase()));
@@ -20,7 +20,7 @@ export function OrderList({ kind }: { kind: 'customer' | 'supplier' }) {
     <div className="row" style={{ marginBottom: 14 }}><div style={{ width: 260 }}><Text v={find} set={setFind} placeholder={buy ? 'Find supplier or number' : 'Find shop or number'} aria-label="Find" /></div>
       <select className="in" style={{ width: 'auto' }} aria-label="Show" value={show} onChange={(e) => setShow(e.target.value)}><option value="active">Not finished</option>{buy ? <><option value="open">Not sent</option><option value="sent">Sent</option><option value="received">Received</option></> : <><option value="open">To check</option><option value="checked">To bill</option><option value="billed">To deliver</option><option value="delivered">Delivered</option></>}<option value="cancelled">Cancelled</option><option value="all">All</option></select></div>
     <Loading of={l}>{() => rows.length ? <div className="panel flush scroll"><table className="table cards"><thead><tr><th>Order</th><th>{buy ? 'Supplier' : 'Customer'}</th><th>Sheets</th><th className="num">Dozens</th><th>Date</th><th>Needed by</th><th>Stage</th></tr></thead>
-      <tbody>{rows.map((o) => <tr key={o.id} className="go" onClick={() => nav(`${base}/${o.id}`)}><td><A to={`${base}/${o.id}`} onClick={(e) => e.stopPropagation()}>{o.number}</A></td><td className="strong">{o.party_name}{o.town && <span className="muted small"> {o.town}</span>}</td><td>{o.sheets}</td><td className="num">{formatQty(o.pcs, 12)}</td><td className="nowrap">{niceDate(o.date)}</td><td className={'nowrap' + (o.due_date && o.due_date <= now && active.includes(o.status) ? ' bad strong' : '')}>{niceDate(o.due_date)}</td><td><OrderBadge s={o.status} kind={kind} /></td></tr>)}</tbody></table></div>
+      <tbody>{rows.map((o) => <tr key={o.id} className="go" onClick={() => nav(`${base}/${o.id}`)}><td><A to={`${base}/${o.id}`} onClick={(e) => e.stopPropagation()}>{o.number}</A></td><td className="strong">{o.party_name}{o.town && <span className="muted small"> {o.town}</span>}</td><td>{o.sheets}</td><td className="num">{formatQty(o.pcs, 12)}</td><td className="nowrap">{niceDate(o.date)}</td><td className={'nowrap' + (o.due_date && o.due_date <= now && active.includes(o.status) ? ' bad strong' : '')}>{niceDate(o.due_date)}</td><td><OrderBadge s={o.status} kind={kind} /></td></tr>)}</tbody></table>{l.older}</div>
       : <div className="panel empty"><p>{l.data!.length ? 'No orders match.' : buy ? 'No buying orders yet. Make one with the same sheet and send it to the factory on WhatsApp.' : 'No orders yet. Take the first one on the order sheet.'}</p>{!l.data!.length && can(buy ? 'buying.edit' : 'orders.edit') && <A to={base + '/new'} className="btn main-btn">{buy ? 'New buying order' : 'New order'}</A>}</div>}</Loading>
   </>;
 }

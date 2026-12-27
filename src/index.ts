@@ -1,5 +1,6 @@
-import { type AppEnv, type Ctx, type Handler, HttpError, need, ownerOnly } from './lib';
+import { type AppEnv, type Ctx, type Handler, HttpError, need, one, ownerOnly, random, sha256, stmt } from './lib';
 import type { Perm } from '../shared/access';
+import { today } from '../shared/calc';
 import * as auth from './auth';
 import * as cat from './catalog';
 import * as ord from './orders';
@@ -123,6 +124,19 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', 'push', 'any', push.subscribe],
 ] as [string, string, Who, Handler][]).map(([m, p, w, h]) => [m, new RegExp(`^/api/${p}$`), w, h]);
 
+/**
+ * Pages that refresh by themselves mostly ask for something that has not changed. Every save puts a new mark in the settings,
+ * and the answer to these carries that mark, so asking again costs 3 rows instead of thousands (web/api.ts sends it back).
+ * The mark is read before the data and changed after a save, so an old answer can never look new. What changes without
+ * a save here (campaigns going out, the clock) shows within ten minutes.
+ */
+const MARKED = /^\/api\/(bootstrap|dashboard|alerts|orders|invoices|payments|expenses|(customers|suppliers)\/balances|stock|stock\/open|deliveries|reports|reports\/profit)$/;
+const tagFor = async (env: AppEnv, req: Request, url: URL) => {
+  const mark = await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = '_mark'`);
+  return (await sha256([mark?.value, today(), Math.floor(Date.now() / 600e3), req.headers.get('cookie'), url.pathname, url.search].join('|'))).slice(0, 32);
+};
+const newMark = (env: AppEnv) => stmt(env, `INSERT INTO settings (key, value) VALUES ('_mark', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, random(8)).run();
+
 async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {
   const path = url.pathname;
   if (path === '/api/health') {
@@ -141,16 +155,21 @@ async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {
     if (req.method === 'POST' && path === '/api/login') return auth.login(env, req, body);
     if (req.method === 'POST' && path === '/api/logout') return auth.logout(env, req);
   }
-  const user = await auth.currentUser(env, req);
+  const [user, tag] = await Promise.all([auth.currentUser(env, req), req.method === 'GET' && MARKED.test(path) ? tagFor(env, req, url) : null]);
   if (path === '/api/me') return Response.json({ user, setup: user ? false : await auth.needsSetup(env) });
   if (!user) throw new HttpError(401, 'Please sign in');
+  if (tag && req.headers.get('x-mark') === tag) return new Response(null, { status: 204, headers: { 'x-now': String(Date.now()) } });
   for (const [method, re, who, handler] of routes) {
     const m = method === req.method ? re.exec(path) : null;
     if (!m) continue;
     const c: Ctx = { env, req, url, params: m.slice(1), body, user };
     if (who === 'owner') ownerOnly(c); else if (who !== 'any') need(c, ...(Array.isArray(who) ? who : [who]));
-    const out = await handler(c);
-    return out instanceof Response ? out : Response.json(out);
+    let out: unknown;
+    // Also after a save that failed: part of it may have gone in.
+    try { out = await handler(c); } finally { if (method !== 'GET' && !/^\/api\/(assistant|push|campaigns\/audience)/.test(path)) await newMark(env); }
+    const res = out instanceof Response ? new Response(out.body, out) : Response.json(out);
+    if (tag) res.headers.set('x-mark', tag);
+    return res;
   }
   throw new HttpError(404, 'Not found');
 }

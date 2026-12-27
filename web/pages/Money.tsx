@@ -6,7 +6,7 @@ import { newId, post, put } from '../api';
 import { methodName, receiptDoc } from '../docs';
 import { boxLabel, ReturnedGoods, type ReturnItem, unitOf } from '../Boxes';
 import { Share, useCopies } from '../Share';
-import { A, Loading, useLoad, useStore } from '../store';
+import { A, Loading, useList, useLoad, useStore } from '../store';
 import { Badge, csv, CustomerPick, Do, F, isBad, Modal, MoneyIn, Rs, Tabs, Text } from '../ui';
 
 export function PaymentForm({ direction, party, invoice, done, method }: { direction: 'in' | 'out'; party?: string; method?: Payment['method']; invoice?: { id: string; number: string; left: number }; done: () => void }) {
@@ -98,11 +98,11 @@ export function PaymentTable({ rows, done, party = true }: { rows: Payment[]; do
     {see && <PaymentView p={see} close={() => setSee(null)} />}</>;
 }
 export function Payments() {
-  const l = useLoad<Payment[]>('payments'), { can } = useStore(), [tab, setTab] = useState<'in' | 'out'>(can('payments.view') ? 'in' : 'out'), [add, setAdd] = useState(false);
+  const l = useList<Payment>('payments', false), { can } = useStore(), [tab, setTab] = useState<'in' | 'out'>(can('payments.view') ? 'in' : 'out'), [add, setAdd] = useState(false);
   return <>
     <div className="head"><h1 className="grow">Payments</h1>{can(tab === 'in' ? 'payments.edit' : 'suppliers.money') && <button className="btn main-btn" onClick={() => setAdd(true)}>{tab === 'in' ? 'Receive payment' : 'Pay supplier'}</button>}</div>
     <Tabs v={tab} set={setTab} opts={sides(can, 'Received', 'Paid to suppliers')} />
-    <Loading of={l}>{() => { const r = l.data!.filter((p) => p.direction === tab); return r.length ? <div className="panel flush scroll"><PaymentTable rows={r} done={l.reload} /></div> : <div className="panel empty"><p>No payments yet.</p></div>; }}</Loading>
+    <Loading of={l}>{() => { const r = l.data!.filter((p) => p.direction === tab); return r.length ? <div className="panel flush scroll"><PaymentTable rows={r} done={l.reload} />{l.older}</div> : <div className="panel empty"><p>No payments yet.</p>{l.older}</div>; }}</Loading>
     {add && <Modal title={tab === 'in' ? 'Receive payment' : 'Pay supplier'} close={() => setAdd(false)}><PaymentForm direction={tab} done={() => { setAdd(false); l.reload(); }} /></Modal>}
   </>;
 }

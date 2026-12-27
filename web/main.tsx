@@ -57,7 +57,7 @@ function Search() {
   useEffect(() => {
     if (t.trim().length < 2) return setR(null);
     let live = true;
-    const h = setTimeout(() => get('search?q=' + encodeURIComponent(t.trim())).then((x) => live && setR(x), () => {}), 220);
+    const h = setTimeout(() => get('search?q=' + encodeURIComponent(t.trim())).then((x) => live && setR(x), () => {}), 350);
     return () => { live = false; clearTimeout(h); };
   }, [t]);
   const to = (x: { kind: string; id: string }) => (x.kind.startsWith('cheque') ? '/cheques' : x.kind === 'buying' ? `/buying/${x.id}` : `/${x.kind}s/${x.id}`);

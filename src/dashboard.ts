@@ -31,7 +31,7 @@ export async function dashboard(c: Ctx) {
   const steps = ([['open', 'orders.check'], ['checked', 'bills.edit'], ['billed', 'deliveries.assign']] as const).filter(([, p]) => !office && can(c, p)).map(([s]) => s);
   const money = can(c, 'customers.money'), sums = can(c, 'reports.view'), pays = can(c, 'payments.view');
   const ORDERS = `SELECT o.id, o.number, o.date, o.due_date, o.status, c.name FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.kind = 'customer'`;
-  const sumsNow = customerSums(c.env, now);
+  const sumsNow = money ? customerSums(c.env, now) : Promise.resolve([]);
   const [list, done, people, news, queue, following, counts, sales, days, got, inHand, ledgers] = await Promise.all([
     alerts(c.env, c.user, sumsNow),
     all(c.env, `SELECT user_id, date(at, '+330 minutes') day, action, count(DISTINCT coalesce(ref_id, id)) n FROM audit WHERE at >= ? AND user_id IS NOT NULL AND (? OR user_id = ?) AND action IN (${marks(WORK)}) GROUP BY 1,2,3`, since, team ? 1 : 0, c.user.id, ...Object.keys(WORK)),
@@ -39,14 +39,14 @@ export async function dashboard(c: Ctx) {
     all(c.env, `SELECT a.id, a.at, a.user_name, a.action, a.ref_id, coalesce(o.number, i.number, p.number, d.number) number, o.kind, p.direction, coalesce(c.name, s.name, pr.name, d.place) party, d.kind trip, d.order_id FROM audit a
       LEFT JOIN orders o ON o.id = a.ref_id LEFT JOIN invoices i ON i.id = a.ref_id LEFT JOIN payments p ON p.id = a.ref_id LEFT JOIN products pr ON pr.id = a.ref_id LEFT JOIN deliveries d ON d.id = a.ref_id
       LEFT JOIN customers c ON c.id = coalesce(o.customer_id, i.customer_id, p.customer_id) LEFT JOIN suppliers s ON s.id = coalesce(o.supplier_id, p.supplier_id)
-      WHERE a.at >= ? AND a.user_id IS NOT ? AND a.action IN (${marks(NEWS)}) ORDER BY a.id DESC LIMIT 200`, recent, c.user.id, ...Object.keys(NEWS)),
+      WHERE a.at >= ? AND a.user_id IS NOT ? AND a.action IN (${marks(NEWS)}) ORDER BY +a.id DESC LIMIT 200`, recent, c.user.id, ...Object.keys(NEWS)),
     steps.length ? all(c.env, `${ORDERS} AND o.status IN (${steps.map(() => '?').join()}) AND NOT (o.status = 'billed' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id AND d.status IN (${LIVE.map((x) => `'${x}'`).join()}))) ORDER BY coalesce(o.due_date, '9'), o.date LIMIT 60`, ...steps) : [],
     can(c, 'orders.edit') && !office ? all(c.env, `${ORDERS} AND o.created_by = ? AND (o.status IN ('open','checked','billed') OR (o.status = 'delivered' AND o.date >= ?)) ORDER BY o.date DESC, o.number DESC LIMIT 30`, c.user.id, addDays(now, -7)) : null,
     can(c, 'orders.view') ? all(c.env, `SELECT status, count(*) n FROM orders WHERE kind = 'customer' AND status IN ('open','checked','billed') GROUP BY status`) : null,
     sums ? one(c.env, 'SELECT coalesce(sum(CASE WHEN date = ?1 THEN total_cents END),0) today, coalesce(sum(total_cents),0) month, count(CASE WHEN date = ?1 THEN 1 END) n FROM invoices WHERE void = 0 AND date >= ?2 AND date <= ?1', now, month) : undefined,
     sums ? all(c.env, 'SELECT date, sum(total_cents) cents FROM invoices WHERE void = 0 AND date > ? AND date <= ? GROUP BY date', addDays(now, -14), now) : undefined,
     pays ? one(c.env, `SELECT coalesce(sum(CASE WHEN date = ?1 THEN amount_cents END),0) today, coalesce(sum(amount_cents),0) month FROM payments WHERE void = 0 AND direction = 'in' AND method <> 'return' AND coalesce(cheque_status,'') <> 'bounced' AND date >= ?2 AND date <= ?1`, now, month) : undefined,
-    pays ? one(c.env, `SELECT count(*) n, coalesce(sum(amount_cents),0) cents FROM payments WHERE void = 0 AND direction = 'in' AND cheque_status = 'in_hand'`) : undefined,
+    pays ? one(c.env, `SELECT count(*) n, coalesce(sum(amount_cents),0) cents FROM payments WHERE void = 0 AND direction = 'in' AND method = 'cheque' AND cheque_status = 'in_hand'`) : undefined,
     money ? sumsNow : null,
   ]);
   const mine = done.filter((x) => x.user_id === c.user.id), sum = (l: any[]) => l.reduce((a, x) => a + x.n, 0);

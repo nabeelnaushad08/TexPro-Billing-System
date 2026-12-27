@@ -52,7 +52,7 @@ function Overview({ lines, open, reload }: { lines: Line[]; open?: Open; reload:
 }
 
 function FixReturn({ r, close, done }: { r: Open['returns'][number]; close: () => void; done: () => void }) {
-  const y = useLoad<any[]>('payments'), [items, setItems] = useState<ReturnItem[] | null>(null), pay = y.data?.find((x) => x.id === r.id);
+  const y = useLoad<any[]>('payments?all=1'), [items, setItems] = useState<ReturnItem[] | null>(null), pay = y.data?.find((x) => x.id === r.id);
   return <Modal title={`${r.number}: Rs ${formatMoney(r.amount_cents)}`} close={close} wide><Loading of={y}>{() => <div className="stack">
     {pay && <ReturnedGoods inn={r.direction === 'in'} party={pay.customer_id ?? pay.supplier_id} invoice={pay.invoice_id} fixed={r.amount_cents} set={setItems} />}
     <div className="row end"><Do className="btn main-btn" disabled={!items || !pay} done="Saved" act={async () => { await post(`payments/${r.id}/goods`, items!.length ? { items } : { none: true }); done(); }}>Save</Do></div></div>}</Loading></Modal>;

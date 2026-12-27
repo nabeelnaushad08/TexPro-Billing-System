@@ -17,7 +17,7 @@ export function read(file) {
   let at = '';
   for (const l of lines.slice(1, -1)) if (Array.isArray(l)) rows[at].push(l); else at = l.t;
   for (const [t, n] of Object.entries(end.rows)) if (rows[t]?.length !== n) throw new Error(`Table ${t} should have ${n} rows but has ${rows[t]?.length}`);
-  return { head, rows, counts: Object.fromEntries(Object.entries(rows).map(([t, r]) => [t, r.length])) };
+  return { head, rows, counts: Object.fromEntries(Object.entries(rows).filter(([t]) => t !== 'stock_levels').map(([t, r]) => [t, r.length])) };
 }
 /** Tables that others point to come first. */
 function inOrder(tables) {
@@ -45,6 +45,8 @@ export function toCommands({ head, rows }) {
     }
     flush();
   }
+  // The stock levels are not in the backup: they are always the sum of the moves, so they are worked out again.
+  if (head.tables.some((t) => t.name === 'stock_levels')) out.push(`INSERT INTO stock_levels (product_id, row_id, col_id, pcs, counted_at) SELECT product_id, r, c, sum(pcs), max(at) FROM (SELECT product_id, row_id r, col_id c, pcs, NULL at FROM stock_moves UNION ALL SELECT product_id, row_id, col_id, 0, at FROM stock_counts) GROUP BY 1, 2, 3;`);
   out.push(...head.other.map((s) => s + ';'));
   return out;
 }

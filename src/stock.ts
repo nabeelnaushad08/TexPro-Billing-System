@@ -62,8 +62,7 @@ export const layouts = async (env: AppEnv) => new Map<string, { name: string; la
 
 /** Every box that was ever counted or moved. counted_at is empty for a box nobody has counted: its figure is only what came and went. */
 export async function stock(c: Ctx) {
-  return all(c.env, `SELECT product_id, r, c, sum(pcs) pcs, max(at) counted_at FROM (
-    SELECT product_id, row_id r, col_id c, pcs, NULL at FROM stock_moves UNION ALL SELECT product_id, row_id, col_id, 0, at FROM stock_counts) GROUP BY 1,2,3`);
+  return all(c.env, 'SELECT product_id, row_id r, col_id c, pcs, counted_at FROM stock_levels');
 }
 
 const boxName = (l: Layout, b: { r: string; c: string }) => [l.rows.find((x) => x.id === b.r)?.label ?? b.r, l.cols.find((x) => x.id === b.c)?.label ?? b.c].filter(Boolean).join(' ');
@@ -75,8 +74,7 @@ export async function countStock(c: Ctx) {
   if (!p) throw new HttpError(404, 'Product not found');
   if (await one(c.env, 'SELECT 1 FROM stock_counts WHERE id = ?', batch)) return { ok: true }; // the same count sent twice
   const l: Layout = JSON.parse(p.layout), units = JSON.parse(p.units), unit = units.find((u: any) => u.key === p.unit_key) ?? units[0];
-  const now = new Map((await all(c.env, `SELECT row_id r, col_id c, sum(pcs) pcs, (SELECT count(*) FROM stock_counts k WHERE k.product_id = m.product_id AND k.row_id = m.row_id AND k.col_id = m.col_id) counts
-    FROM stock_moves m WHERE product_id = ? GROUP BY 1,2`, pid)).map((x) => [`${x.r}|${x.c}`, x]));
+  const now = new Map((await all(c.env, 'SELECT row_id r, col_id c, pcs, counted_at IS NOT NULL counts FROM stock_levels WHERE product_id = ?', pid)).map((x) => [`${x.r}|${x.c}`, x]));
   const seen = new Set<string>();
   const cells = arr(c.body.cells, 'Boxes', 5000).map((x) => {
     const r = id(x.r), k = id(x.c), had = now.get(`${r}|${k}`);
@@ -90,7 +88,7 @@ export async function countStock(c: Ctx) {
   const wrong = cells.filter((x) => x.n !== x.have && !x.first);
   if (wrong.length && !reason) throw new HttpError(400, 'Say why the count is different');
   const changed = cells.filter((x) => x.n !== x.have), json = JSON.stringify(cells), j = (k: string) => `json_extract(value,'$.${k}')`;
-  const HAVE = `(SELECT coalesce(sum(pcs), 0) FROM stock_moves m WHERE m.product_id = ?1 AND m.row_id = ${j('r')} AND m.col_id = ${j('c')})`;
+  const HAVE = `coalesce((SELECT pcs FROM stock_levels m WHERE m.product_id = ?1 AND m.row_id = ${j('r')} AND m.col_id = ${j('c')}), 0)`;
   await save(c.env, [
     // If anything moved between looking and saving, nothing is saved.
     stmt(c.env, `INSERT INTO settings (key, value) SELECT '_conflict', NULL WHERE EXISTS (SELECT 1 FROM json_each(?2) WHERE ${HAVE} <> ${j('have')})`, pid, json),
@@ -127,14 +125,16 @@ export async function stockHistory(c: Ctx) {
  * A size counted again after that is right again and drops off the list by itself.
  */
 export async function unplaced(env: AppEnv, invoice: string | null = null) {
-  const [lines, returns, counts, prods] = await Promise.all([
-    all(env, `SELECT l.invoice_id id, i.number, i.date, i.created_at at, l.description, l.product_id, l.row_group, l.col_group, l.pcs, l.unit_label, l.unit_pcs FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN products p ON p.id = l.product_id
-      WHERE i.void = 0 AND l.sheet_id IS NULL AND l.boxes IS NULL AND p.track_stock = 1 AND (?1 IS NULL OR i.id = ?1) ORDER BY i.created_at DESC`, invoice),
+  // Only what was moved after a count can put a count wrong.
+  if (!(await one(env, 'SELECT 1 FROM stock_counts LIMIT 1'))) return { bills: [], returns: [] };
+  const [lines, returns] = await Promise.all([
+    all(env, `SELECT l.invoice_id id, i.number, i.date, i.created_at at, l.description, l.product_id, l.row_group, l.col_group, l.pcs, l.unit_label, l.unit_pcs FROM invoice_lines l CROSS JOIN invoices i ON i.id = l.invoice_id JOIN products p ON p.id = l.product_id
+      WHERE i.void = 0 AND l.sheet_id IS NULL AND l.boxes IS NULL AND p.track_stock = 1 ${invoice ? 'AND l.invoice_id = ?' : ''} ORDER BY i.created_at DESC`, ...(invoice ? [invoice] : [])),
     invoice ? [] : all(env, `SELECT y.id, y.number, y.date, y.direction, y.amount_cents, coalesce(c.name, s.name) party FROM payments y LEFT JOIN customers c ON c.id = y.customer_id LEFT JOIN suppliers s ON s.id = y.supplier_id
       WHERE y.void = 0 AND y.method = 'return' AND y.goods IS NULL AND y.created_at > (SELECT min(at) FROM stock_counts) ORDER BY y.created_at DESC LIMIT 200`),
-    all(env, 'SELECT product_id p, row_id r, col_id c, max(at) at FROM stock_counts GROUP BY 1,2,3'),
-    layouts(env),
   ]);
+  if (!lines.length) return { bills: [], returns };
+  const [counts, prods] = await Promise.all([all(env, 'SELECT product_id p, row_id r, col_id c, counted_at at FROM stock_levels WHERE counted_at IS NOT NULL'), layouts(env)]);
   const last = new Map(counts.map((x) => [at(x), x.at as string]));
   const bills = lines.filter((l) => groupBoxes(prods.get(l.product_id)!.layout, l.row_group, l.col_group).some((b) => { const k = last.get(at({ p: l.product_id, ...b })); return k && k < l.at; }));
   return { bills: bills.map(({ at: _, ...l }) => l), returns };
@@ -156,16 +156,15 @@ export async function openStock(c: Ctx) {
   const [u, brought, packed] = await Promise.all([
     unplaced(c.env), broughtIn(c.env),
     // Billed but not delivered: already out of the count, though the goods may still be standing in the store.
-    all(c.env, `SELECT os.product_id, oc.row_id r, oc.col_id c, sum(coalesce(oc.supplied_pcs, oc.ordered_pcs)) pcs FROM order_cells oc JOIN order_sheets os ON os.id = oc.sheet_id JOIN invoice_sheets x ON x.sheet_id = os.id
-      JOIN orders o ON o.id = os.order_id WHERE o.status IN ('billed','checked') AND oc.row_id NOT LIKE 'blank%' GROUP BY 1,2,3 HAVING pcs > 0`),
+    all(c.env, `SELECT os.product_id, oc.row_id r, oc.col_id c, sum(coalesce(oc.supplied_pcs, oc.ordered_pcs)) pcs FROM orders o CROSS JOIN order_sheets os ON os.order_id = o.id CROSS JOIN invoice_sheets x ON x.sheet_id = os.id
+      CROSS JOIN order_cells oc ON oc.sheet_id = os.id WHERE o.kind = 'customer' AND o.status IN ('billed','checked') AND oc.row_id NOT LIKE 'blank%' GROUP BY 1,2,3 HAVING pcs > 0`),
   ]);
   return { bills: can(c, 'bills.view') ? u.bills : [], returns: u.returns.filter((x) => can(c, x.direction === 'in' ? 'payments.view' : 'suppliers.money')), pickups: can(c, 'buying.view') ? brought.pickups : [], brought: can(c, 'payments.view') ? brought.returns : [], packed };
 }
 
 /** For each counted item: how many sizes are at or under its low level, empty, or below zero. */
 export const lowStock = (env: AppEnv) => all(env, `SELECT p.id, p.name, sum(CASE WHEN pcs BETWEEN 0 AND p.low_pcs AND (p.low_pcs > 0 OR pcs = 0) THEN 1 ELSE 0 END) low, sum(CASE WHEN pcs = 0 THEN 1 ELSE 0 END) empty, sum(CASE WHEN pcs < 0 THEN 1 ELSE 0 END) wrong, p.low_pcs FROM (
-    SELECT k.product_id, k.row_id, k.col_id, (SELECT coalesce(sum(pcs), 0) FROM stock_moves m WHERE m.product_id = k.product_id AND m.row_id = k.row_id AND m.col_id = k.col_id) pcs
-    FROM (SELECT DISTINCT product_id, row_id, col_id FROM stock_counts) k) x
+    SELECT product_id, row_id, col_id, pcs FROM stock_levels WHERE counted_at IS NOT NULL) x
   JOIN products p ON p.id = x.product_id WHERE p.active = 1 AND EXISTS (SELECT 1 FROM json_each(p.layout, '$.rows') WHERE json_extract(value,'$.id') = x.row_id) AND EXISTS (SELECT 1 FROM json_each(p.layout, '$.cols') WHERE json_extract(value,'$.id') = x.col_id) GROUP BY p.id`);
 
 interface Returned { product_id: string; row_group: string; col_group: string; description: string; pcs: number; value: number; cost: number | null; boxes: Box[]; damaged: number }

@@ -13,13 +13,16 @@ export const stmt = (env: AppEnv, sql: string, ...binds: unknown[]) => env.DB.pr
 export async function all<T = any>(env: AppEnv, sql: string, ...binds: unknown[]): Promise<T[]> {
   return (await stmt(env, sql, ...binds).all<T>()).results;
 }
+/** Lists open with the newest ones (and whatever is unfinished). ?all=1 asks for the older ones too. */
+export const RECENT = 300;
+export const wantsAll = (c: Ctx) => c.url.searchParams.get('all') === '1';
 /** Joins many pieces in groups of ten, because the database allows only 100 nested steps in one expression. */
 export const joined = (parts: string[], by: string): string => { const g: string[] = []; for (let i = 0; i < parts.length; i += 10) g.push(`(${parts.slice(i, i + 10).join(by)})`); return g.join(by); };
 /** A long list as a ready answer. The database writes the JSON, so the server does not have to read every row. */
 export async function list(env: AppEnv, cols: string[], sql: string, ...binds: unknown[]) {
   const row = joined(cols.map((c, i) => `'${i ? ',' : '{'}"${c}":' || json_quote(${c})`), ' || ');
-  const parts = await all<{ t: string }>(env, `SELECT group_concat(j, ',') t FROM (SELECT ${row} || '}' j, (row_number() OVER () - 1) / 400 g FROM (${sql})) GROUP BY g ORDER BY g`, ...binds);
-  return new Response(`[${parts.map((p) => p.t).join(',')}]`, { headers: { 'content-type': 'application/json' } });
+  const rows = await all<{ t: string }>(env, `SELECT ${row} || '}' t FROM (${sql})`, ...binds);
+  return new Response(`[${rows.map((r) => r.t).join(',')}]`, { headers: { 'content-type': 'application/json' } });
 }
 export const one = <T = any>(env: AppEnv, sql: string, ...binds: unknown[]) => stmt(env, sql, ...binds).first<T>();
 

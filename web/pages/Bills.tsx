@@ -7,14 +7,14 @@ import { print } from '../print';
 import { SheetGrid } from '../SheetGrid';
 import { boxLabel, oneSize, SizesPicker } from '../Boxes';
 import { Preview, Share, useCopies, usePaper } from '../Share';
-import { A, Loading, nav, unsaved, useLoad, useStore, useUnsaved } from '../store';
+import { A, Loading, nav, unsaved, useList, useLoad, useStore, useUnsaved } from '../store';
 import { Badge, billState, Check, Combo, CustomerPick, Do, F, Icon, isBad, Modal, MoneyIn, PercentIn, QtyIn, Seg, Text } from '../ui';
 import { ChequeBadge, History, PaymentForm } from './Money';
 import { CustomerForm } from './Parties';
 import { BillProfit } from './Profit';
 
 export function BillList() {
-  const l = useLoad<any[]>('invoices'), [find, setFind] = useState(''), [show, setShow] = useState('all'), now = today(), { can } = useStore();
+  const [find, setFind] = useState(''), [show, setShow] = useState('all'), l = useList('invoices', find.trim().length > 1 || show === 'void'), now = today(), { can } = useStore();
   const rows = (l.data ?? []).filter((i) => `${i.number} ${i.customer_name} ${i.town}`.toLowerCase().includes(find.toLowerCase()) && (show === 'all' ? true : show === 'void' ? i.void : show === 'owed' ? !i.void && i.paid_cents < i.total_cents : !i.void && i.paid_cents < i.total_cents && i.due_date && i.due_date < now));
   const live = rows.filter((i) => !i.void);
   return <>
@@ -22,7 +22,7 @@ export function BillList() {
     <div className="row" style={{ marginBottom: 14 }}><div style={{ width: 260 }}><Text v={find} set={setFind} placeholder="Find shop or number" aria-label="Find" /></div><select className="in" style={{ width: 'auto' }} aria-label="Show" value={show} onChange={(e) => setShow(e.target.value)}><option value="all">All bills</option><option value="owed">Not fully paid</option><option value="late">Overdue</option><option value="void">Cancelled</option></select></div>
     <Loading of={l}>{() => rows.length ? <div className="panel flush scroll"><table className="table cards"><thead><tr><th>Bill</th><th>Customer</th><th>Date</th><th className="num">Total</th><th className="num">Left to pay</th><th>Status</th></tr></thead>
       <tbody>{rows.map((i) => { const [t, c] = billState(i, now); return <tr key={i.id} className={'go' + (i.void ? ' off' : '')} onClick={() => nav('/bills/' + i.id)}><td><A to={'/bills/' + i.id} onClick={(e) => e.stopPropagation()}>{i.number}</A> <span className="muted small">{i.title}</span></td><td className="strong">{i.customer_name}{i.town && <span className="muted small"> {i.town}</span>}</td><td className="nowrap">{niceDate(i.date)}</td><td className="num">{formatMoney(i.total_cents)}</td><td className="num" data-l="Left">{i.void ? '' : formatMoney(i.total_cents - i.paid_cents)}</td><td><Badge c={c}>{t}</Badge></td></tr>; })}</tbody>
-      <tfoot><tr><td colSpan={3}>{live.length} {live.length === 1 ? 'bill' : 'bills'}</td><td className="num">{formatMoney(live.reduce((a, i) => a + i.total_cents, 0))}</td><td className="num" data-l="Left">{formatMoney(live.reduce((a, i) => a + i.total_cents - i.paid_cents, 0))}</td><td /></tr></tfoot></table></div>
+      <tfoot><tr><td colSpan={3}>{live.length} {live.length === 1 ? 'bill' : 'bills'}</td><td className="num">{formatMoney(live.reduce((a, i) => a + i.total_cents, 0))}</td><td className="num" data-l="Left">{formatMoney(live.reduce((a, i) => a + i.total_cents - i.paid_cents, 0))}</td><td /></tr></tfoot></table>{l.older}</div>
       : <div className="panel empty"><p>{l.data!.length ? 'No bills match.' : 'No bills yet. Take an order first and turn it into a bill, or write a bill directly.'}</p></div>}</Loading>
   </>;
 }

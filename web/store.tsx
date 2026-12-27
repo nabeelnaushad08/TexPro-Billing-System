@@ -45,7 +45,7 @@ export function A({ to, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnc
 }
 
 // Lists that were open before show at once while the newest are fetched. Only pages that show and never edit what they load belong here.
-const KEEP = /^(dashboard|orders\?|invoices$|payments(\?|$)|expenses$|customers\/balances$|suppliers\/balances$)/;
+const KEEP = /^(dashboard|orders\?|invoices(\?|$)|payments(\?|$)|expenses$|customers\/balances$|suppliers\/balances$)/;
 const kept = new Map<string, { data: unknown; at: number }>();
 window.addEventListener('signed-out', () => kept.clear());
 const old = (path: string | null) => { const k = path !== null && kept.get(path); return k && k.at > saved.at && Date.now() - k.at < 30 * 60e3 ? k.data : undefined; };
@@ -60,6 +60,12 @@ export function useLoad<T = any>(path: string | null) {
   }, [path]);
   useEffect(() => { load(); }, [load]);
   return { data: s.path === path ? s.data : undefined, error: s.path === path ? s.error : undefined, reload: load, set: (data: T) => set({ data, path: path ?? undefined }) };
+}
+/** A list that opens with the newest records and fetches the older ones only when somebody looks for them. */
+export function useList<T = any>(path: string, older: boolean, first = 300) {
+  const [more, setMore] = useState(false); if (older && !more) setMore(true);
+  const base = useLoad<T[]>(path), full = useLoad<T[]>(more ? path + (path.includes('?') ? '&' : '?') + 'all=1' : null), l = more && full.data ? full : base;
+  return { ...l, error: l.error ?? (more ? full.error : undefined), older: !more && (base.data?.length ?? 0) >= first ? <p style={{ padding: 14 }}><button className="btn" onClick={() => setMore(true)}>Show older ones</button></p> : more && !full.data && !full.error ? <p className="muted" style={{ padding: 14 }}>Loading older ones</p> : null };
 }
 export function Loading({ of, children }: { of: { data?: unknown; error?: string; reload: () => void }; children: () => ReactNode }) {
   if (of.error) return <div className="empty"><p>{of.error}</p><button className="btn" onClick={of.reload}>Try again</button></div>;

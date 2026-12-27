@@ -1,5 +1,5 @@
 // Payments, cheques, supplier bills, expenses, reminders and reports.
-import { type AppEnv, type Ctx, HttpError, all, audit, bump, can, date, id, int, list, need, nextNumber, one, oneOf, optId, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, audit, bump, can, date, id, int, list, need, nextNumber, one, oneOf, optId, RECENT, save, stmt, str, wantsAll } from './lib';
 import { addDays, daysBetween, formatMoney, niceDate, today } from '../shared/calc';
 import { type Sum, customerSums, supplierLedgers } from './ledger';
 import { broughtIn, lowStock, returnedGoods, undoMoves } from './stock';
@@ -13,7 +13,7 @@ export const listPayments = (c: Ctx) => list(c.env, PAY_COLS, `
   SELECT p.*, coalesce(c.name, s.name) party_name, i.number invoice_number FROM payments p
   LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN invoices i ON i.id = p.invoice_id
   WHERE ((p.direction = 'in' AND ?1) OR (p.direction = 'out' AND ?2)) ${c.url.searchParams.get('method') === 'cheque' ? `AND p.method = 'cheque'` : ''}
-  ORDER BY p.date DESC, p.created_at DESC LIMIT ${c.url.searchParams.get('method') === 'cheque' ? 50000 : 3000}`, can(c, 'payments.view') ? 1 : 0, can(c, 'suppliers.money') ? 1 : 0);
+  ORDER BY p.date DESC, p.created_at DESC LIMIT ${c.url.searchParams.get('method') === 'cheque' ? 50000 : wantsAll(c) ? 3000 : RECENT}`, can(c, 'payments.view') ? 1 : 0, can(c, 'suppliers.money') ? 1 : 0);
 
 export async function savePayment(c: Ctx) {
   const b = c.body, pid = id(c.params[0]), dir = oneOf(b.direction, ['in', 'out'] as const, 'Direction');
@@ -87,7 +87,7 @@ const when = (d: string, now: string) => {
 };
 
 /** The reminders this person may see. */
-export const alerts = async (env: AppEnv, user: User, sums?: Promise<Sum[]>) => forUser(await allAlerts(env, sums), user);
+export const alerts = async (env: AppEnv, user: User, sums?: Promise<Sum[]>) => forUser(await allAlerts(env, sums ?? (can({ user }, 'customers.money') ? undefined : Promise.resolve([]))), user);
 export const forUser = (list: Alert[], user: User) => list.filter((a) => (!a.user || a.user === user.id) && (a.need.length ? can({ user }, ...a.need) : user.role === 'owner'));
 
 /** Every reminder there is, each saying who it is for. */

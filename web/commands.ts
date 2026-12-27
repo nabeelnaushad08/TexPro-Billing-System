@@ -92,7 +92,7 @@ export async function carryOut(a: Action, w: World): Promise<Reply> {
     }
     case 'list_orders': {
       if (!can('orders.view')) return NOT_YOU;
-      const st = a.status ?? 'active', l = (await get<any[]>('orders?kind=customer')).filter((o) => (st === 'active' ? ['open', 'checked', 'billed'].includes(o.status) : o.status === st));
+      const st = a.status ?? 'active', l = (await get<any[]>('orders?kind=customer' + (['active', 'open', 'checked', 'billed'].includes(st) ? '' : '&all=1'))).filter((o) => (st === 'active' ? ['open', 'checked', 'billed'].includes(o.status) : o.status === st));
       return at('/orders?show=' + st, `${many(l.length, 'order')} ${st === 'active' ? 'not finished' : ORDER_STATUS[st][0].toLowerCase()}.${l.length ? ` ${l.slice(0, 3).map((o) => `${o.number}, ${o.party_name}`).join('. ')}.` : ''}`);
     }
     case 'search': {

@@ -1,14 +1,17 @@
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, date, flag, id, int, list, mustHaveChanged, need, one, oneOf, optDate, optId, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, date, flag, id, int, list, mustHaveChanged, need, one, oneOf, optDate, optId, RECENT, save, stmt, str, wantsAll } from './lib';
 import { calcInvoice, formatMoney, formatPercent, found, niceDate, summarise, today } from '../shared/calc';
-import { SUMS, customerLedgers } from './ledger';
+import { customerLedgers, customerSums } from './ledger';
 import { lineCosts } from './profit';
 import { type Move, addMoves, checkBoxes, correction, layouts as productLayouts, undoMoves, unplaced } from './stock';
 import type { Box, Invoice } from '../shared/types';
 
 export async function listInvoices(c: Ctx) {
-  return list(c.env, ['id', 'number', 'title', 'type_key', 'customer_id', 'customer_name', 'town', 'date', 'due_date', 'total_cents', 'void', 'paid_cents'], `WITH ${SUMS}
-    SELECT i.id, i.number, i.title, i.type_key, i.customer_id, c.name customer_name, c.town, i.date, i.due_date, i.total_cents, i.void, coalesce(l.total - l.due, 0) paid_cents
-      FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN left_on l ON l.id = i.id ORDER BY i.date DESC, i.created_at DESC LIMIT 3000`);
+  // {bill: still to pay}. Every bill that is not fully paid is always in the list, however old it is.
+  const due = JSON.stringify(Object.fromEntries((await customerSums(c.env, today())).flatMap((x) => x.dues.map(([bill, , left]) => [bill, left]))));
+  const which = wantsAll(c) ? '' : `WHERE i.id IN (SELECT id FROM (SELECT id FROM invoices ORDER BY date DESC, created_at DESC LIMIT ${RECENT}) UNION ALL SELECT key FROM json_each(?1))`;
+  return list(c.env, ['id', 'number', 'title', 'type_key', 'customer_id', 'customer_name', 'town', 'date', 'due_date', 'total_cents', 'void', 'paid_cents'], `
+    SELECT i.id, i.number, i.title, i.type_key, i.customer_id, c.name customer_name, c.town, i.date, i.due_date, i.total_cents, i.void, CASE WHEN i.void THEN 0 ELSE i.total_cents - coalesce(json_extract(?1, '$."' || i.id || '"'), 0) END paid_cents
+      FROM invoices i JOIN customers c ON c.id = i.customer_id ${which} ORDER BY i.date DESC, i.created_at DESC LIMIT 3000`, due);
 }
 
 async function load(c: Ctx, iid: string): Promise<Invoice> {

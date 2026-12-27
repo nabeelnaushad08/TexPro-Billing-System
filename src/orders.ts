@@ -1,4 +1,4 @@
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, bump, can, date, id, int, list, mustHaveChanged, need, nextNumber, one, oneOf, optDate, optId, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, bump, can, date, id, int, list, mustHaveChanged, need, nextNumber, one, oneOf, optDate, optId, save, stmt, str, wantsAll } from './lib';
 import { checkLayout } from './catalog';
 import type { Cell, Layout, Order, Sheet } from '../shared/types';
 import { found } from '../shared/calc';
@@ -11,7 +11,8 @@ export async function listOrders(c: Ctx) {
     SELECT o.id, o.number, o.date, o.due_date, o.status, o.notes, coalesce(o.customer_id, o.supplier_id) party_id, coalesce(c.name, s.name) party_name, coalesce(c.town, '') town,
       (SELECT group_concat(title, ', ') FROM (SELECT title FROM order_sheets WHERE order_id = o.id ORDER BY sort)) sheets,
       (SELECT coalesce(sum(coalesce(oc.supplied_pcs, oc.ordered_pcs)), 0) FROM order_cells oc JOIN order_sheets os ON os.id = oc.sheet_id WHERE os.order_id = o.id) pcs
-    FROM (SELECT * FROM orders WHERE kind = ? ORDER BY date DESC, created_at DESC LIMIT 2000) o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id
+    FROM (${wantsAll(c) ? 'SELECT * FROM orders WHERE kind = ?1 ORDER BY date DESC, created_at DESC LIMIT 2000'
+      : `SELECT * FROM orders WHERE id IN (SELECT id FROM (SELECT id FROM orders WHERE kind = ?1 ORDER BY date DESC, created_at DESC LIMIT 100) UNION ALL SELECT id FROM orders WHERE kind = ?1 AND status IN ('open','checked','billed','sent'))`}) o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id
     ORDER BY o.date DESC, o.created_at DESC`, kind);
 }
 
