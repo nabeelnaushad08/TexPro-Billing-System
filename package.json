@@ -19,7 +19,8 @@
     "test:api": "npm run build && node test/run.mjs api",
     "test:ui": "npm run build && node test/run.mjs ui",
     "test:backup": "npm run build && node test/run.mjs backup",
-    "test:speed": "npm run build && node test/run.mjs speed"
+    "test:speed": "npm run build && node test/run.mjs speed",
+    "test:roles": "npm run build && node test/run.mjs roles"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

@@ -1,6 +1,7 @@
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, date, flag, id, int, mustHaveChanged, one, oneOf, optDate, optId, ownerOnly, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, date, flag, id, int, mustHaveChanged, need, one, oneOf, optDate, optId, save, stmt, str } from './lib';
 import { calcInvoice, summarise, today } from '../shared/calc';
 import { customerLedgers } from './ledger';
+import { lineCosts } from './profit';
 import type { Invoice } from '../shared/types';
 
 export async function listInvoices(c: Ctx) {
@@ -12,7 +13,8 @@ export async function listInvoices(c: Ctx) {
   return rows.map((r) => ({ ...r, paid_cents: ledgers.get(r.customer_id)?.paid.get(r.id) ?? 0 }));
 }
 
-async function load(env: AppEnv, iid: string): Promise<Invoice> {
+async function load(c: Ctx, iid: string): Promise<Invoice> {
+  const env = c.env;
   const [i, lines] = await Promise.all([
     one(env, 'SELECT i.*, o.number order_number, u.name made_by FROM invoices i LEFT JOIN orders o ON o.id = i.order_id LEFT JOIN users u ON u.id = i.created_by WHERE i.id = ?', iid),
     all(env, `SELECT id, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable
@@ -20,21 +22,21 @@ async function load(env: AppEnv, iid: string): Promise<Invoice> {
   ]);
   if (!i) throw new HttpError(404, 'Bill not found');
   const l = (await customerLedgers(env, i.customer_id)).get(i.customer_id)!;
-  return { ...i, lines, paid_cents: l.paid.get(iid) ?? 0, customer_balance: l.balance } as Invoice;
+  return { ...i, lines, paid_cents: l.paid.get(iid) ?? 0, customer_balance: can(c, 'customers.money') ? l.balance : null } as Invoice;
 }
-export const getInvoice = (c: Ctx) => load(c.env, id(c.params[0]));
+export const getInvoice = (c: Ctx) => load(c, id(c.params[0]));
 
 export async function saveInvoice(c: Ctx) {
   const b = c.body, iid = id(c.params[0]);
   const old = await one(c.env, 'SELECT * FROM invoices WHERE id = ?', iid);
   if (old?.void) throw new HttpError(409, 'This bill is cancelled');
-  if (old && b.version === undefined) return load(c.env, iid); // the same new bill sent twice
+  if (old && b.version === undefined) return load(c, iid); // the same new bill sent twice
   if (old && old.version !== b.version) throw new HttpError(409, 'Someone else changed this bill. Open it again to see the latest.');
   const customer = id(b.customer_id, 'Customer'), orderId = old ? old.order_id : optId(b.order_id, 'Order');
   if (old && old.customer_id !== customer) throw new HttpError(409, 'The customer of a saved bill cannot change. Cancel it and make a new one.');
 
   const lines = arr(b.lines, 'Lines', 500).map((l) => ({
-    sheet_id: optId(l.sheet_id), product_id: optId(l.product_id, 'Product'), row_group: optId(l.row_group), col_group: optId(l.col_group),
+    id: optId(l.id), sheet_id: optId(l.sheet_id), product_id: optId(l.product_id, 'Product'), row_group: optId(l.row_group), col_group: optId(l.col_group),
     description: str(l.description, 'Description', 200, true), unit_label: str(l.unit_label, 'Unit', 12, true), unit_pcs: int(l.unit_pcs, 'Unit', 1, 100000),
     pcs: int(l.pcs, 'Quantity', 1, 1e7), rate_cents: int(l.rate_cents, 'Rate', 0, 1e9), discountable: flag(l.discountable),
     keep: ['customer', 'standard'].includes(l.keep) ? (l.keep as string) : '',
@@ -72,12 +74,8 @@ export async function saveInvoice(c: Ctx) {
   try { sum = calcInvoice(lines, d); } catch (e) { throw new HttpError(400, (e as Error).message); }
   if (sum.total !== b.expect_total) throw new HttpError(409, 'The total on your screen does not match. Refresh the page and try again.');
 
-  const [costs, oldLines] = await Promise.all([
-    all(c.env, 'SELECT product_id p, row_group rg, col_group cg, cost_cents cost FROM prices WHERE cost_cents IS NOT NULL'),
-    old ? all(c.env, 'SELECT product_id p, row_group rg, col_group cg, cost_cents cost FROM invoice_lines WHERE invoice_id = ? AND cost_cents IS NOT NULL', iid) : [],
-  ]);
-  const cost = new Map([...costs, ...oldLines].map((x) => [`${x.p}|${x.rg}|${x.cg}`, x.cost]));
-  const rows = lines.map((l, i) => ({ ...l, id: crypto.randomUUID(), sort: i, amount: sum.lines[i].amount, net: sum.lines[i].net, cost: cost.get(`${l.product_id}|${l.row_group}|${l.col_group}`) ?? null }));
+  const costs = await lineCosts(c.env, lines, old ? iid : null);
+  const rows = lines.map((l, i) => ({ ...l, id: crypto.randomUUID(), sort: i, amount: sum.lines[i].amount, net: sum.lines[i].net, ...costs[i] }));
   const type = id(b.type_key, 'Bill type');
   const head = [str(b.title, 'Bill name', 60, true), flag(b.show_company), date(b.date, 'Date'), optDate(b.due_date, 'Due date'), d.mode, d.value, d.show, sum.gross, sum.discount, sum.total, str(b.notes, 'Notes', 2000)];
 
@@ -93,8 +91,8 @@ export async function saveInvoice(c: Ctx) {
       stmt(c.env, 'UPDATE bill_types SET next = next + 1 WHERE key = ?', type),
     ];
   const f = (k: string) => `json_extract(value,'$.${k}')`;
-  list.push(stmt(c.env, `INSERT INTO invoice_lines (id, invoice_id, sort, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, cost_cents)
-    SELECT ${f('id')}, ?1, ${['sort', 'sheet_id', 'product_id', 'row_group', 'col_group', 'description', 'unit_label', 'unit_pcs', 'pcs', 'rate_cents', 'amount', 'net', 'discountable', 'cost'].map(f).join(', ')} FROM json_each(?2)`, iid, JSON.stringify(rows)));
+  list.push(stmt(c.env, `INSERT INTO invoice_lines (id, invoice_id, sort, sheet_id, product_id, row_group, col_group, description, unit_label, unit_pcs, pcs, rate_cents, amount_cents, net_cents, discountable, cost_cents, std_cents)
+    SELECT ${f('id')}, ?1, ${['sort', 'sheet_id', 'product_id', 'row_group', 'col_group', 'description', 'unit_label', 'unit_pcs', 'pcs', 'rate_cents', 'amount', 'net', 'discountable', 'cost', 'std'].map(f).join(', ')} FROM json_each(?2)`, iid, JSON.stringify(rows)));
   if (!old && sheetIds.length) {
     list.push(
       stmt(c.env, 'INSERT INTO invoice_sheets (sheet_id, invoice_id) SELECT value, ?1 FROM json_each(?2)', iid, JSON.stringify(sheetIds)),
@@ -109,22 +107,22 @@ export async function saveInvoice(c: Ctx) {
   }
   const std = rows.filter((r) => r.keep === 'standard' && r.product_id), own = rows.filter((r) => r.keep === 'customer' && r.product_id);
   if (std.length) {
-    ownerOnly(c);
+    need(c, 'products.edit');
     list.push(stmt(c.env, `INSERT INTO prices (product_id, row_group, col_group, price_cents) SELECT ${f('product_id')}, ${f('row_group')}, ${f('col_group')}, ${f('rate_cents')} FROM json_each(?) WHERE true
       ON CONFLICT DO UPDATE SET price_cents = excluded.price_cents`, JSON.stringify(std)));
   }
+  if (own.length) need(c, 'prices.special');
   if (own.length) list.push(stmt(c.env, `INSERT INTO customer_prices (customer_id, product_id, row_group, col_group, price_cents) SELECT ?1, ${f('product_id')}, ${f('row_group')}, ${f('col_group')}, ${f('rate_cents')} FROM json_each(?2) WHERE true
       ON CONFLICT DO UPDATE SET price_cents = excluded.price_cents`, customer, JSON.stringify(own)));
   list.push(audit(c, old ? 'Changed bill' : 'Made bill', old && old.total_cents !== sum.total ? `Total ${old.total_cents / 100} to ${sum.total / 100}` : `Total ${sum.total / 100}`, iid));
   await save(c.env, list);
-  return load(c.env, iid);
+  return load(c, iid);
 }
 
 export async function voidInvoice(c: Ctx) {
-  ownerOnly(c);
   const iid = id(c.params[0]), i = await one(c.env, 'SELECT * FROM invoices WHERE id = ?', iid);
   if (!i) throw new HttpError(404, 'Bill not found');
-  if (i.void) return load(c.env, iid);
+  if (i.void) return load(c, iid);
   await save(c.env, [
     stmt(c.env, 'UPDATE invoices SET void = 1, version = version + 1 WHERE id = ?', iid),
     stmt(c.env, 'DELETE FROM invoice_sheets WHERE invoice_id = ?', iid),
@@ -132,5 +130,5 @@ export async function voidInvoice(c: Ctx) {
     stmt(c.env, `UPDATE orders SET status = 'checked', version = version + 1 WHERE id = ? AND status IN ('billed','delivered')`, i.order_id),
     audit(c, 'Cancelled bill', str(c.body.reason, 'Reason', 300), iid),
   ]);
-  return load(c.env, iid);
+  return load(c, iid);
 }

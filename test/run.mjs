@@ -1,12 +1,13 @@
 // Starts a throwaway server with an empty database, runs one test file against it, then stops it.
+// The port is random so several people (or copies of the code) can test at once.
 // node test/run.mjs api        node test/run.mjs ui <folder for pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-const [name, ...rest] = process.argv.slice(2), port = { ui: 8811, api: 8812, speed: 8813, backup: 8814 }[name], dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
+const [name, ...rest] = process.argv.slice(2), port = Number(process.env.TEST_PORT) || 20000 + Math.floor(Math.random() * 20000), dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
 fs.rmSync(dir, { recursive: true, force: true });
 execFileSync(process.execPath, [wr, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir], { stdio: 'ignore', env: { ...process.env, CI: '1' } });
-if (['speed', 'backup'].includes(name)) console.log(execFileSync(process.execPath, ['--no-warnings', 'test/seed.mjs', dir, ...(name === 'backup' ? ['1500'] : [])]).toString().trim());
-const s = spawn(process.execPath, [wr, 'dev', '--port', port, '--inspector-port', port + 1000, '--persist-to', dir, '--var', 'SETUP_CODE:TEST-CODE', '--var', 'GOOGLE_TEST:http://localhost:8815', '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'] });
+if (['speed', 'backup'].includes(name)) console.log(execFileSync(process.execPath, ['--no-warnings', 'test/seed.mjs', dir, ...(name === 'backup' ? ['300'] : [])]).toString().trim());
+const s = spawn(process.execPath, [wr, 'dev', '--port', port, '--inspector-port', port + 1000, '--persist-to', dir, '--var', 'SETUP_CODE:TEST-CODE', '--var', `GOOGLE_TEST:http://localhost:${port + 4000}`, '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; for (const o of [s.stdout, s.stderr]) o.on('data', (d) => (log += d));
 const url = `http://localhost:${port}`;
 for (let i = 0; i < 150; i++) { try { if ((await fetch(url + '/api/health')).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }

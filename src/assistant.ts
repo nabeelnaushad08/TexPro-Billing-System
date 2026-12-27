@@ -2,7 +2,7 @@
 // The browser then carries the command out through the same addresses as the screens, so a person can never
 // do more by voice than their own sign-in allows. No business records are sent to the AI, only the sentence.
 import Anthropic from '@anthropic-ai/sdk';
-import { type AppEnv, type Ctx, HttpError, all, audit, id, one, oneOf, ownerOnly, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, audit, can, id, need, one, oneOf, ownerOnly, stmt, str } from './lib';
 import { type Action, PROMPT, SCHEMA, cleanAction, quickParse } from '../shared/assistant';
 import { today } from '../shared/calc';
 
@@ -61,11 +61,15 @@ export async function find(c: Ctx) {
   const p = c.url.searchParams, kind = oneOf(p.get('kind'), ['order', 'bill', 'cheque'] as const, 'Kind'), ref = str(p.get('ref'), 'Number', 40, true);
   const party = p.get('party') ? id(p.get('party'), 'Customer') : null, latest = ref === 'latest', n = ref.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
   if (!latest && !n) throw new HttpError(400, 'Number is not valid');
+  if (kind === 'order') need(c, 'orders.view', 'buying.view'); else if (kind === 'bill') need(c, 'bills.view'); else need(c, 'payments.view', 'suppliers.money');
+  // Someone who may see only one side (customers or suppliers) finds only that side.
+  const side = (col: string, a: string, seesA: boolean, seesB: boolean) => (seesA && seesB ? '1=1' : `${col} ${seesA ? '=' : '<>'} '${a}'`);
+  const orders = side('o.kind', 'customer', can(c, 'orders.view'), can(c, 'buying.view')), cheques = side('o.direction', 'in', can(c, 'payments.view'), can(c, 'suppliers.money'));
   const part = kind === 'order'
-    ? { from: `orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id`, cols: `o.id, o.number, coalesce(c.name, s.name) name, o.date, o.kind`, no: 'o.number', who: 'o.customer_id', only: latest ? `o.kind = 'customer' AND o.status <> 'cancelled'` : '1=1' }
+    ? { from: `orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id`, cols: `o.id, o.number, coalesce(c.name, s.name) name, o.date, o.kind`, no: 'o.number', who: 'o.customer_id', only: `${orders} AND ` + (latest ? `o.status <> 'cancelled' AND o.kind = '${can(c, 'orders.view') ? 'customer' : 'supplier'}'` : '1=1') }
     : kind === 'bill'
       ? { from: 'invoices o JOIN customers c ON c.id = o.customer_id', cols: 'o.id, o.number, c.name, o.date', no: 'o.number', who: 'o.customer_id', only: latest ? 'o.void = 0' : '1=1' }
-      : { from: 'payments o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id', cols: `o.id, o.cheque_no number, coalesce(c.name, s.name) name, o.cheque_date date, o.cheque_status status, o.amount_cents, o.direction`, no: 'o.cheque_no', who: 'coalesce(o.customer_id, o.supplier_id)', only: `o.method = 'cheque' AND o.void = 0` };
+      : { from: 'payments o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id', cols: `o.id, o.cheque_no number, coalesce(c.name, s.name) name, o.cheque_date date, o.cheque_status status, o.amount_cents, o.direction`, no: 'o.cheque_no', who: 'coalesce(o.customer_id, o.supplier_id)', only: `o.method = 'cheque' AND o.void = 0 AND ${cheques}` };
   const rows = await all(c.env, `SELECT ${part.cols} FROM ${part.from} WHERE ${part.only} AND (?1 IS NULL OR ${part.who} = ?1) ${latest ? '' : `AND ${part.no} LIKE '%' || ?2`} ORDER BY o.created_at DESC LIMIT ${latest ? 1 : 200}`, ...(latest ? [party] : [party, n]));
   if (latest) return rows;
   // "12" means number 12, not 112. For a cheque the last digits are enough.

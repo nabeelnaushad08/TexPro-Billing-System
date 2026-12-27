@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import { execFileSync, spawn } from 'node:child_process';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { read, toSql } from '../scripts/restore.mjs';
@@ -21,12 +22,12 @@ const google = http.createServer((q, r) => {
     }
     assert.equal(q.headers.authorization, 'Bearer at');
     if (u.pathname === '/drive/v3/about') return json({ user: { emailAddress: 'sample@example.com', permissionId: 'p1' } });
-    if (u.pathname === '/upload/drive/v3/files') { const id = 'f' + ++n, m = JSON.parse(body); files.set(id, { id, ...m, data: Buffer.alloc(0) }); return json({}, 200, { location: `http://localhost:8815/put/${id}` }); }
+    if (u.pathname === '/upload/drive/v3/files') { const id = 'f' + ++n, m = JSON.parse(body); files.set(id, { id, ...m, data: Buffer.alloc(0) }); return json({}, 200, { location: `http://${q.headers.host}/put/${id}` }); }
     if (u.pathname === '/drive/v3/files' && q.method === 'POST') return json({ id: 'folder' + ++n });
     if (u.pathname === '/drive/v3/files') return json({ files: [...files.values()].map((f) => ({ id: f.id })) });
     return json({ id: 'x', trashed: false });
   });
-}).listen(8815);
+}).listen(Number(new URL(process.argv[2]).port) + 4000);
 let cookie = '';
 const go = async (method, p, body) => { const r = await fetch(base + '/api/' + p, { method, redirect: 'manual', headers: { cookie, ...(method === 'GET' ? {} : { origin: base, 'content-type': 'application/json' }) }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) }); const s = r.headers.get('set-cookie'); if (s) cookie = s.split(';')[0]; return r; };
 const ok = async (...a) => { const r = await go(...a); const t = await r.text(); assert.equal(r.status, 200, `${a[0]} ${a[1]}: ${t}`); return JSON.parse(t); };
@@ -38,7 +39,9 @@ try {
   await ok('PUT', 'customers/odd', { name: "O'Neil & Sons", contact: '', town: '', phone: '', whatsapp: '', email: '', address: note, discount_bp: 0, discount_show: 'full', bill_type: 'company', credit_days: 0, credit_limit_cents: 0, opening_cents: -5, notes: note, active: 1 });
   let b = await finished((await ok('POST', 'backups')).id);
   assert.equal(b.status, 'ok', JSON.stringify(b)); assert(b.rows > 1000); assert.deepEqual(b.drive, []);
-  assert.equal((await go('POST', 'backups')).status, 200); assert.equal((await go('POST', 'backups')).status, 409);
+  // Two asked for at once: they never run together. (The local stand-in for Workflows may simply make the second one wait.)
+  for (const x of await Promise.all([go('POST', 'backups'), go('POST', 'backups')])) if (x.status === 409) await x.text(); else { assert.equal(x.status, 200); assert.equal((await finished((await x.json()).id)).status, 'ok'); }
+  const runs = (await ok('GET', 'backups')).list.reverse(); assert(runs.length >= 2); runs.forEach((x, i) => i && assert(x.started_at >= runs[i - 1].finished_at, 'Two backups ran together'));
   step(`backup made and read back: ${b.rows} rows, ${Math.round(b.size / 1024)} KB`);
 
   const r = await go('GET', `backups/${b.id}/file`), f = path.join(dir, 'back.json.gz'); fs.writeFileSync(f, Buffer.from(await r.arrayBuffer()));
@@ -54,6 +57,22 @@ try {
   }
   assert.deepEqual(dst.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite%' ORDER BY name`).all(), src.prepare(`SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite%' AND name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY name`).all()); src.close();
   step(`restored into an empty database: all ${compared} rows and every table are the same; no passwords in the file`);
+
+  // A second system started from the restored copy: the owner makes a new password with the set-up code and finds everything there.
+  const dir2 = dir + '-restored', sqlFile = path.join(dir, 'back.sql'), wr = 'node_modules/wrangler/bin/wrangler.js', port2 = Number(new URL(base).port) + 5000, base2 = 'http://localhost:' + port2;
+  fs.rmSync(dir2, { recursive: true, force: true }); fs.writeFileSync(sqlFile, toSql(back));
+  execFileSync(process.execPath, [wr, 'd1', 'execute', 'DB', '--local', '--persist-to', dir2, '--file', sqlFile, '--yes'], { stdio: 'ignore', env: { ...process.env, CI: '1' } });
+  const sys2 = spawn(process.execPath, [wr, 'dev', '--port', port2, '--inspector-port', port2 + 1000, '--persist-to', dir2, '--var', 'SETUP_CODE:TEST-CODE', '--show-interactive-dev-session=false'], { stdio: 'ignore' });
+  try {
+    for (let i = 0; i < 150; i++) { try { if ((await fetch(base2 + '/api/health')).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 200)); }
+    assert.equal((await (await fetch(base2 + '/api/me')).json()).setup, true);
+    const send = (p, body) => fetch(base2 + '/api/' + p, { method: 'POST', headers: { origin: base2, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await send('login', { username: 'boss', key: K })).status, 401); assert.equal((await send('setup', { code: 'wrong', username: 'boss', name: 'Boss', key: K })).status, 403);
+    const r2 = await send('setup', { code: 'test-code', username: 'boss', name: 'Boss', key: K }), c2 = r2.headers.get('set-cookie').split(';')[0]; assert.equal(r2.status, 200);
+    assert.equal((await send('setup', { code: 'test-code', username: 'thief', name: 'X', key: K })).status, 409);
+    for (const p of ['customers/odd', 'orders/so100', 'invoices/si100', 'customers/balances', 'payments']) assert.deepEqual(await (await fetch(base2 + '/api/' + p, { headers: { cookie: c2 } })).json(), await ok('GET', p), p);
+  } finally { if (process.platform === 'win32') execFileSync('taskkill', ['/T', '/F', '/PID', String(sys2.pid)], { stdio: 'ignore' }); else sys2.kill(); }
+  step('a second system runs on the restored copy, and shows the same customers, orders, bills and payments');
 
   assert.equal((await go('PUT', 'drive', { client: 'nope', secret: 'x' })).status, 400);
   await ok('PUT', 'drive', { client: 'test.apps.googleusercontent.com', secret: 'test-secret' });

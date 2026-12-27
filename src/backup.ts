@@ -138,12 +138,14 @@ async function slice(env: AppEnv, bid: string, sizes: number[], from: number, to
   return out;
 }
 
-export async function startBackup(env: AppEnv, by: string): Promise<string> {
+export async function startBackup(env: AppEnv, by: string, note?: D1PreparedStatement): Promise<string> {
   const now = new Date(), bid = `${today()}-${new Date(now.getTime() + 5.5 * 36e5).toISOString().slice(11, 16).replace(':', '')}-${crypto.randomUUID().slice(0, 6)}`;
   // A run that has not finished in an hour is dead; it must not block the next one.
   await stmt(env, `UPDATE backups SET status = 'failed', error = 'Stopped before it finished' WHERE status = 'running' AND started_at < ?`, new Date(now.getTime() - 36e5).toISOString()).run();
   const r = await stmt(env, `INSERT INTO backups (id, started_at, status, made_by) SELECT ?, ?, 'running', ? WHERE NOT EXISTS (SELECT 1 FROM backups WHERE status = 'running')`, bid, now.toISOString(), by).run();
   if (!r.meta.changes) throw new HttpError(409, 'A backup is already being made. It will be ready in a minute.');
+  // Noted in the history before the copying starts, so the note itself does not count as a change during it.
+  if (note) await note.run();
   try { await env.BACKUP_JOB.create({ id: bid, params: { id: bid } }); } catch (e) {
     await stmt(env, `UPDATE backups SET status = 'failed', error = 'Could not start' WHERE id = ?`, bid).run();
     throw e;
@@ -175,9 +177,7 @@ export async function listBackups(c: Ctx) {
 }
 export async function makeBackup(c: Ctx) {
   ownerOnly(c);
-  const bid = await startBackup(c.env, c.user.name);
-  await audit(c, 'Made a backup', '').run();
-  return { id: bid };
+  return { id: await startBackup(c.env, c.user.name, audit(c, 'Made a backup', '')) };
 }
 export async function downloadBackup(c: Ctx) {
   ownerOnly(c);

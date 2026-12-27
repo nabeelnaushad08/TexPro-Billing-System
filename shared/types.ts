@@ -1,3 +1,5 @@
+import type { Perm, Role, WorksFor } from './access';
+
 export interface Group { id: string; label: string }
 export interface Row { id: string; label: string; group: string; blank?: boolean }
 export interface Col { id: string; label: string; group: string }
@@ -6,10 +8,11 @@ export interface Layout { rows: Row[]; cols: Col[]; rowGroups: Group[]; colGroup
 export interface Cell { r: string; c: string; o: number; s: number | null }
 export interface Unit { key: string; label: string; pcs: number }
 
-export interface PriceRow { rg: string; cg: string; price: number | null; cost: number | null }
+/** list = the supplier's price, cost = what is really paid after the supplier's discount. Both are for one piece. */
+export interface PriceRow { rg: string; cg: string; price: number | null; list: number | null; cost: number | null }
 export interface Product {
   id: string; name: string; category: string; supplier_id: string | null; unit_key: string; layout: Layout;
-  discountable: number; track_stock: number; low_pcs: number; sort: number; active: number; prices: PriceRow[];
+  discountable: number; buy_discount_bp: number; track_stock: number; low_pcs: number; sort: number; active: number; prices: PriceRow[];
 }
 export interface Sheet { id: string; product_id: string; title: string; layout: Layout; unit_label: string; unit_pcs: number; cells: Cell[]; invoice_id?: string | null; invoice_number?: string | null }
 export type DiscountShow = 'full' | 'amount' | 'hidden';
@@ -23,7 +26,8 @@ export interface BillType { key: string; title: string; show_company: number; pr
 export interface Company { name: string; address: string; phone: string; email: string; reg: string; bank: string; footer: string }
 export interface Prefs { chequeDays: number; countryCode: string; billPaper: Paper; categories: string[] }
 export type Paper = 'A4' | 'A5' | '80' | '58';
-export interface User { id: string; username: string; name: string; role: 'owner' | 'staff'; active?: number }
+/** perms is worked out by the server from the job and the owner's changes. */
+export interface User { id: string; username: string; name: string; role: Role; perms: Perm[]; phone: string; works_for: WorksFor; active?: number }
 
 export interface Order {
   id: string; number: string; kind: 'customer' | 'supplier'; customer_id: string | null; supplier_id: string | null;
@@ -46,4 +50,4 @@ export interface Payment {
   cheque_no: string | null; bank: string | null; cheque_date: string | null; cheque_status: ChequeStatus | null; status_date: string | null; notes: string; void: number;
 }
 export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced';
-export interface Alert { kind: 'cheque' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'backup'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number }
+export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'backup'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. An empty list means only the owner. */ need: Perm[] }

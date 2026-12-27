@@ -1,10 +1,11 @@
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, bump, date, id, int, mustHaveChanged, nextNumber, one, oneOf, optDate, optId, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, bump, can, date, id, int, mustHaveChanged, need, nextNumber, one, oneOf, optDate, optId, save, stmt, str } from './lib';
 import { checkLayout } from './catalog';
 import type { Cell, Layout, Order, Sheet } from '../shared/types';
 import { today } from '../shared/calc';
 
 export async function listOrders(c: Ctx) {
   const kind = oneOf(c.url.searchParams.get('kind'), ['customer', 'supplier'] as const, 'Kind');
+  need(c, kind === 'customer' ? 'orders.view' : 'buying.view');
   return all(c.env, `
     SELECT o.id, o.number, o.date, o.due_date, o.status, o.notes, coalesce(o.customer_id, o.supplier_id) party_id, coalesce(c.name, s.name) party_name, coalesce(c.town, '') town,
       (SELECT group_concat(title, ', ') FROM (SELECT title FROM order_sheets WHERE order_id = o.id ORDER BY sort)) sheets,
@@ -29,7 +30,40 @@ export async function loadOrder(env: AppEnv, oid: string): Promise<Order> {
     })),
   };
 }
-export const getOrder = (c: Ctx) => loadOrder(c.env, id(c.params[0]));
+export async function getOrder(c: Ctx) {
+  const o = await loadOrder(c.env, id(c.params[0]));
+  need(c, o.kind === 'customer' ? 'orders.view' : 'buying.view');
+  return o;
+}
+
+const same = (a: Cell[], b: Cell[]) => { const k = (l: Cell[]) => l.filter((x) => x.o > 0).map((x) => `${x.r}|${x.c}|${x.o}`).sort().join(); return k(a) === k(b); };
+/**
+ * Taking an order and checking it are different jobs. Someone who only checks can fill in what was found and nothing else;
+ * someone who only takes orders can change what is wanted, but cannot say it was found.
+ */
+async function byJob(c: Ctx, b: any, oid: string, old: any): Promise<any> {
+  if (b.kind === 'supplier') { need(c, 'buying.edit'); return b; }
+  const edit = can(c, 'orders.edit'), check = can(c, 'orders.check');
+  if (edit && check) return b;
+  if (!edit) need(c, 'orders.check');
+  if (!old) { need(c, 'orders.edit'); return { ...b, status: 'open', sheets: arr(b.sheets, 'Sheets', 40).map((s) => ({ ...s, cells: arr(s.cells, 'Boxes', 5000).map((x) => ({ ...x, s: null })) })) }; }
+  const was = await loadOrder(c.env, oid), sent = arr(b.sheets, 'Sheets', 40);
+  if (!edit) {
+    const sheets = was.sheets.map((s) => {
+      const cells: Cell[] = arr(sent.find((x) => x.id === s.id)?.cells ?? [], 'Boxes', 5000);
+      return { ...s, cells: [...s.cells.map((x) => ({ ...x, s: cells.find((y) => y.r === x.r && y.c === x.c)?.s ?? null })), ...cells.filter((y) => !s.cells.some((x) => x.r === y.r && x.c === y.c)).map((y) => ({ ...y, o: 0 }))] };
+    });
+    return { ...was, sheets, status: b.status, version: b.version };
+  }
+  let touched = false;
+  const sheets = sent.map((s) => {
+    const before = was.sheets.find((x) => x.id === s.id), cells: Cell[] = arr(s.cells, 'Boxes', 5000);
+    if (before && !before.invoice_id && same(before.cells, cells)) return { ...s, cells: before.cells };
+    if (!before?.invoice_id) touched = true;
+    return { ...s, cells: cells.map((x) => ({ ...x, s: null })) };
+  });
+  return { ...b, sheets, status: touched ? 'open' : was.status };
+}
 
 function checkSheet(v: any): Sheet {
   const layout: Layout = checkLayout(v.layout);
@@ -49,9 +83,9 @@ const purchaseMoves = (c: Ctx, oid: string) => stmt(c.env, `
   WHERE os.order_id = ?1 AND p.track_stock = 1 AND oc.row_id NOT LIKE 'blank%' AND coalesce(oc.supplied_pcs, oc.ordered_pcs) > 0`, oid, today(), c.user.id);
 
 export async function saveOrder(c: Ctx) {
-  const b = c.body, oid = id(c.params[0]);
-  const kind = oneOf(b.kind, ['customer', 'supplier'] as const, 'Kind');
-  const old = await one(c.env, 'SELECT * FROM orders WHERE id = ?', oid);
+  const oid = id(c.params[0]);
+  const kind = oneOf(c.body.kind, ['customer', 'supplier'] as const, 'Kind');
+  const old = await one(c.env, 'SELECT * FROM orders WHERE id = ?', oid), b = await byJob(c, c.body, oid, old);
   if (old && (old.kind !== kind || old.version !== b.version)) throw new HttpError(409, 'Someone else changed this order. Open it again to see the latest.');
   if (old && ['cancelled', 'delivered'].includes(old.status)) throw new HttpError(409, 'This order is closed');
   const customer = kind === 'customer' ? id(b.customer_id, 'Customer') : null, supplier = kind === 'supplier' ? id(b.supplier_id, 'Supplier') : null;
@@ -97,6 +131,7 @@ export async function saveOrder(c: Ctx) {
 export async function setOrderStatus(c: Ctx) {
   const oid = id(c.params[0]), to = oneOf(c.body.status, ['delivered', 'cancelled', 'billed', 'open', 'sent'] as const, 'Status');
   const o = await loadOrder(c.env, oid);
+  if (o.kind === 'supplier') need(c, 'buying.edit'); else need(c, to === 'cancelled' || (to === 'open' && o.status === 'cancelled') ? 'orders.cancel' : 'deliveries.assign');
   const billed = o.sheets.some((s) => s.invoice_id), allBilled = o.sheets.length > 0 && o.sheets.every((s) => s.invoice_id);
   const ok =
     to === 'cancelled' ? !billed && !['received', 'delivered', 'cancelled'].includes(o.status)

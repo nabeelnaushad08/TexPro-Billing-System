@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useState, type AnchorHTMLAttributes, type ReactNode } from 'react';
 import type { BillType, Company, Customer, Prefs, Product, Supplier, Unit, User } from '../shared/types';
+import type { Perm } from '../shared/access';
 import { get } from './api';
 
 export interface Boot {
   user: User; company: Company; units: Unit[]; prefs: Prefs; billTypes: BillType[]; counters: { key: string; prefix: string; next: number }[];
   products: Product[]; customers: Customer[]; suppliers: Supplier[];
 }
-interface Store { boot: Boot; reload: () => Promise<void>; toast: (text: string, bad?: boolean) => void; owner: boolean }
+interface Store { boot: Boot; reload: () => Promise<void>; toast: (text: string, bad?: boolean) => void; owner: boolean; /** Has at least one of these permissions. The server checks again; this only decides what to show. */ can: (...any: Perm[]) => boolean }
 export const StoreContext = createContext<Store>(null!);
 export const useStore = () => useContext(StoreContext);
 
