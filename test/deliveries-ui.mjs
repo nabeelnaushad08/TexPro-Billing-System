@@ -30,7 +30,8 @@ try {
   await o.getByRole('button', { name: 'Save delivery' }).click(); await o.getByText('Waiting for a yes').waitFor();
 
   d = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  await d.goto(base); await d.getByLabel('Username').fill('driver'); await d.locator('input[type=password]').fill(PW); await Promise.all([d.waitForResponse((r) => r.url().includes('/api/bootstrap')), d.locator('form button').click()]); await d.goto(base + '/deliveries');
+  await d.goto(base); await d.getByLabel('Username').fill('driver'); await d.locator('input[type=password]').fill(PW); await Promise.all([d.waitForResponse((r) => r.url().includes('/api/bootstrap')), d.locator('form button').click()]);
+  await d.getByText('Use the side door').waitFor(); await d.locator('.leaflet-container').waitFor(); assert.equal(await d.getByText('New: Deliver to').count(), 0); await wide(d, 'driver home'); await shot(d, '0-driver-home'); await d.goto(base + '/deliveries');
   await d.getByText('Use the side door').waitFor(); await d.locator('.leaflet-container').waitFor(); await wide(d, 'driver list'); await shot(d, '3-driver-new');
   await d.getByRole('button', { name: 'Accept' }).click(); await d.getByRole('button', { name: 'Start the trip' }).click(); await d.getByText('You are doing this now').waitFor(); await d.getByRole('link', { name: 'Sample Shop' }).click(); await d.getByText('Progress').waitFor();
   for (const x of ['0112000000', '0772000000', 'Mr Sample', '1 Sample Road', '11:58 PM']) await d.getByText(x).first().waitFor(); assert.match(await d.getByRole('link', { name: 'Directions' }).getAttribute('href'), /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1/); await wide(d, 'delivery page'); await shot(d, '4-driver-page');

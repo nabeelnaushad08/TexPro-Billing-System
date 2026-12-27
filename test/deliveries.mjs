@@ -64,6 +64,9 @@ await ann.ok('POST', `deliveries/${d1}/items`, { id: cash, kind: 'cash', amount_
 await ann.ok('POST', `deliveries/${d1}/items`, { id: wrong, kind: 'cash', amount_cents: 1, notes: '' }); d = await ann.ok('POST', `deliveries/${d1}/items/${wrong}/remove`); assert.equal(d.items.length, 3);
 d = await ann.ok('POST', `deliveries/${d1}/step`, { to: 'done', version: d.version, received_by: 'Mr Shop', note: 'All fine', lat: 6.9, lng: 79.8 });
 assert.deepEqual([d.status, d.received_by, d.result_note], ['done', 'Mr Shop', 'All fine']); await ann.no(409, 'POST', `deliveries/${d1}/step`, { to: 'reopened', version: d.version });
+let dash = await ann.ok('GET', 'dashboard'); assert.deepEqual([dash.done.today, dash.news, dash.queue], [[{ label: 'Deliveries done', n: 1 }], [], []]);
+dash = await man.ok('GET', 'dashboard'); assert(dash.news.some((x) => x.who === 'Ann' && x.did === 'finished a delivery' && x.what === 'DEL-0001, Test Shop' && x.link === '/deliveries/' + d1));
+assert((await take.ok('GET', 'dashboard')).news.some((x) => x.did === 'finished a delivery' && !x.link.startsWith('/deliveries')));
 step('accept, start, collect and deliver; the office sees each step');
 
 assert.equal((await acc.ok('GET', `customers/${cust}`)).balance, 0);

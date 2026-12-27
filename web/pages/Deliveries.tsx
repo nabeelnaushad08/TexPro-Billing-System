@@ -21,17 +21,18 @@ function Phones({ d }: { d: Pick<Delivery, 'phone' | 'phone2'> }) {
   return <>{list.map((p) => <span key={p} className="row" style={{ gap: 6 }}><a className="btn" href={tel(p)}><Icon n="phone" />{p}</a><a className="btn" href={'https://wa.me/' + whatsappNumber(p, boot.prefs.countryCode)} target="_blank" rel="noopener" aria-label={'WhatsApp ' + p}>WhatsApp</a></span>)}</>;
 }
 
-/** The delivery person's own list: the next stop first, then the rest. Used on their page and on their dashboard. */
-export function MyDeliveries() {
+/** The delivery person's own list: the next stop first, then the rest. Used on their page and on their dashboard. "quiet" shows nothing when the list is empty. */
+export function MyDeliveries({ quiet, changed }: { quiet?: boolean; changed?: () => void }) {
   const l = useLoad<Delivery[]>('deliveries?mine=1'), [tab, setTab] = useState<'live' | 'done'>('live'), old = useLoad<Delivery[]>(tab === 'done' ? 'deliveries?mine=1&show=done' : null);
   useEffect(() => { const t = setInterval(() => { if (!document.hidden) l.reload(); }, 60e3); return () => clearInterval(t); }, [l.reload]);
   return <Loading of={l}>{() => {
-    const list = l.data!, now = list.find((d) => d.status === 'arrived') ?? list.find((d) => d.status === 'on_way') ?? list.find((d) => d.status !== 'assigned') ?? list[0], rest = list.filter((d) => d !== now);
+    const list = l.data!, now = list.find((d) => d.status === 'arrived') ?? list.find((d) => d.status === 'on_way') ?? list.find((d) => d.status !== 'assigned') ?? list[0], rest = list.filter((d) => d !== now), moved = () => { l.reload(); changed?.(); };
+    if (quiet && !list.length) return null;
     return <>
       <Tabs v={tab} set={setTab} opts={[['live', `To do (${list.length})`], ['done', 'Finished']]} />
       {tab === 'live' && (list.length ? <>
-        <section className="panel stop"><p className="muted small">{now.status === 'on_way' || now.status === 'arrived' ? 'You are doing this now' : 'Next'}</p><Card key={now.id} d={now} big done={l.reload} /></section>
-        {rest.length > 0 && <><h2 style={{ marginBottom: 10 }}>After that</h2>{rest.map((d) => <section key={d.id} className="panel stop"><Card d={d} done={l.reload} /></section>)}</>}
+        <section className="panel stop"><p className="muted small">{now.status === 'on_way' || now.status === 'arrived' ? 'You are doing this now' : 'Next'}</p><Card key={now.id} d={now} big done={moved} /></section>
+        {rest.length > 0 && <><h2 style={{ marginBottom: 10 }}>After that</h2>{rest.map((d) => <section key={d.id} className="panel stop"><Card d={d} done={moved} /></section>)}</>}
         {stops(list).length > 1 && <section className="panel"><h2>All your stops</h2><StopsMap stops={stops(list)} /></section>}
       </> : <div className="panel empty"><p>Nothing to deliver now. New deliveries appear here by themselves.</p></div>)}
       {tab === 'done' && <Loading of={old}>{() => <Table rows={old.data!} />}</Loading>}

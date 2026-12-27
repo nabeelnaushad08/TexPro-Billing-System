@@ -116,25 +116,6 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'now' ? -1 : 1));
 }
 
-export async function dashboard(c: Ctx) {
-  const now = today(), month = now.slice(0, 8) + '01';
-  const [list, sales, got, inHand, counts, ledgers, days] = await Promise.all([
-    alerts(c.env, c.user),
-    one(c.env, 'SELECT coalesce(sum(CASE WHEN date = ?1 THEN total_cents END),0) today, coalesce(sum(total_cents),0) month, count(CASE WHEN date = ?1 THEN 1 END) n FROM invoices WHERE void = 0 AND date >= ?2 AND date <= ?1', now, month),
-    one(c.env, `SELECT coalesce(sum(CASE WHEN date = ?1 THEN amount_cents END),0) today, coalesce(sum(amount_cents),0) month FROM payments WHERE void = 0 AND direction = 'in' AND method <> 'return' AND coalesce(cheque_status,'') <> 'bounced' AND date >= ?2 AND date <= ?1`, now, month),
-    one(c.env, `SELECT count(*) n, coalesce(sum(amount_cents),0) cents FROM payments WHERE void = 0 AND direction = 'in' AND cheque_status = 'in_hand'`),
-    all(c.env, `SELECT status, count(*) n FROM orders WHERE kind = 'customer' AND status IN ('open','checked','billed') GROUP BY status`),
-    customerLedgers(c.env),
-    all(c.env, 'SELECT date, sum(total_cents) cents FROM invoices WHERE void = 0 AND date > ? AND date <= ? GROUP BY date', addDays(now, -14), now),
-  ]);
-  const owing = [...ledgers].filter(([, l]) => l.balance > 0).sort((a, b) => b[1].balance - a[1].balance);
-  return {
-    alerts: list, orders: can(c, 'orders.view') ? Object.fromEntries(counts.map((x) => [x.status, x.n])) : null,
-    ...(can(c, 'reports.view') ? { sales, days } : {}), ...(can(c, 'payments.view') ? { got, inHand } : {}),
-    ...(can(c, 'customers.money') ? { owed: owing.reduce((a, [, l]) => a + l.balance, 0), owingCount: owing.length, top: owing.slice(0, 5).map(([id, l]) => ({ id, balance: l.balance })) } : {}),
-  };
-}
-
 export async function report(c: Ctx) {
   const from = date(c.url.searchParams.get('from'), 'From'), to = date(c.url.searchParams.get('to'), 'To');
   const r = [from, to];
