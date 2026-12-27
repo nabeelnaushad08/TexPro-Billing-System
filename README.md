@@ -32,6 +32,8 @@ Rules worth keeping:
 - In the profit, a return takes off its value and gives back the cost of goods that can be sold again. It counts on the day of the return, so an earlier month never moves.
 - Product pictures are shrunk on the device, kept in `product_pictures`, and shown on the screens only. Never add them to `web/docs.ts` or `web/print.ts`.
 - A delivery person gets only the deliveries given to them. What they collect becomes a payment once the office has it in hand, never before.
+- A discount is copied onto the bill when it is made: one percentage for the bill (`discount_value`) and, where a line differs, its own (`invoice_lines.discount_bp`). Changing a customer's usual discount never changes a bill.
+- `usualDiscount` in `shared/calc.ts` decides what a customer gets on an item. A special price gets no more off, unless `customer_prices.plus_discount` says so, so a discount is never taken twice.
 - Balances are worked out from the bills and payments each time, not stored.
 - Campaign messages are marked as sending before they go. One that may already have gone is reported, never sent again.
 - A person who presses Stop gets no campaign on any channel. Only that person can undo it.
@@ -61,6 +63,7 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
     node test/run.mjs deliveries      deliveries and who may see them (build first)
     node test/run.mjs deliveries-ui   a delivery from the office to the phone and back (build first)
     npm run test:ui                   the real screens, in the installed Chrome
+    npm run test:customers            usual discounts and customer details
     npm run test:roles                one login of each kind, and what each may open
     npm run test:campaigns            campaigns, with pretend mail and WhatsApp services
     npm run test:pictures             pictures of products, from a phone photo to the order sheet

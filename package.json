@@ -20,6 +20,7 @@
     "test:ui": "npm run build && node test/run.mjs ui",
     "test:stock": "npm run build && node test/run.mjs stock",
     "test:stock-ui": "npm run build && node test/run.mjs stock-ui",
+    "test:customers": "npm run build && node test/run.mjs customers && node test/run.mjs customers-ui",
     "test:backup": "npm run build && node test/run.mjs backup",
     "test:speed": "npm run build && node test/run.mjs speed",
     "test:roles": "npm run build && node test/run.mjs roles",

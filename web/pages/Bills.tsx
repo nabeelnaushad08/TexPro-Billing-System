@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { addDays, calcInvoice, formatMoney, formatPercent, formatQty, found, groupLabel, niceDate, summarise, today } from '../../shared/calc';
-import type { Cell, Customer, DiscountShow, Invoice, InvoiceVersion, Line, Order, Sheet } from '../../shared/types';
+import { addDays, calcInvoice, formatMoney, formatPercent, formatQty, found, groupLabel, lineRate, niceDate, summarise, today, usualDiscount } from '../../shared/calc';
+import type { Cell, Customer, DiscountShow, Invoice, InvoiceVersion, Line, Order, OwnPrice, Sheet } from '../../shared/types';
 import { get, newId, post, put } from '../api';
 import { billDoc, methodName, unitTotals } from '../docs';
 import { print } from '../print';
@@ -63,7 +63,7 @@ function OldVersion({ v, close }: { v: InvoiceVersion; close: () => void }) {
   return <Modal title={`${v.number} as it was`} close={close} wide><div className="stack"><p className="note">This is an earlier version. The bill was changed after this.</p><Share kind="bill" doc={() => doc} phone={v.data.customer.phone} email={v.data.customer.email} message={v.number} /><Preview doc={doc} kind="bill" /></div></Modal>;
 }
 
-type Draft = Line & { key: string; std: number | null; keep: string; mine: boolean };
+type Draft = Line & { key: string; std: number | null; keep: string; mine: boolean; /** The discount box was emptied, which is not the same as typing 0. */ blank?: boolean };
 interface Head { number: string; fresh: boolean; type_key: string; title: string; show_company: boolean; customer_id: string | null; date: string; due_date: string; mode: 'percent' | 'amount'; value: number | null; show: DiscountShow; notes: string }
 
 export function BillEdit({ id, order, sheets, customer }: { id?: string; order?: string | null; sheets?: string | null; customer?: string | null }) {
@@ -88,18 +88,28 @@ function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; 
   };
   const [h, setH] = useState<Head>(() => old ? { number: old.number, fresh: false, type_key: old.type_key, title: old.title, show_company: !!old.show_company, customer_id: old.customer_id, date: old.date, due_date: old.due_date ?? '', mode: old.discount_mode, value: old.discount_value || null, show: old.discount_show, notes: old.notes }
     : ({ number: '', fresh: false, customer_id: customer, date: today(), notes: '', ...terms(customer) } as Head));
-  const [special, setSpecial] = useState<any[] | null>(null), [lines, setLines] = useState<Draft[] | null>(null);
+  // auto = the shop's usual discounts go onto the lines by themselves, until someone takes the discount off this bill.
+  const [auto, setAuto] = useState(() => !old || (old.discount_mode === 'percent' && old.discount_cents > 0)), [ratesOf, setRatesOf] = useState<string | null | undefined>();
+  const [special, setSpecial] = useState<OwnPrice[] | null>(null), [lines, setLines] = useState<Draft[] | null>(null);
   useUnsaved(dirty);
   const up = (c: Partial<Head>) => { setH((x) => ({ ...x, ...c })); setDirty(true); };
-  const rateOf = (sp: any[], p: string | null, rg: string | null, cg: string | null): number | null => sp.find((x) => x.product_id === p && x.rg === rg && x.cg === cg)?.price ?? boot.products.find((x) => x.id === p)?.prices.find((x) => x.rg === rg && x.cg === cg)?.price ?? null;
+  const shopNow = boot.customers.find((x) => x.id === h.customer_id);
+  const ownPrice = (sp: OwnPrice[], p: string | null, rg: string | null, cg: string | null) => sp.find((x) => x.product_id === p && x.rg === rg && x.cg === cg);
+  /** What the shop usually gets off one item. A rate typed by hand is not the shop's special price. */
+  const usual = (sp: OwnPrice[], l: Pick<Draft, 'product_id' | 'row_group' | 'col_group'> & { rate_cents?: number | null }) => {
+    const own = ownPrice(sp, l.product_id, l.row_group, l.col_group), p = boot.products.find((x) => x.id === l.product_id);
+    return usualDiscount(shopNow, p, own && (l.rate_cents == null || l.rate_cents === own.price) ? own : undefined);
+  };
+  const fresh = (sp: OwnPrice[], l: Pick<Draft, 'product_id' | 'row_group' | 'col_group'>) => (auto ? usual(sp, l) : { discountable: boot.products.find((x) => x.id === l.product_id)?.discountable ?? 1, discount_bp: null });
+  const rateOf = (sp: OwnPrice[], p: string | null, rg: string | null, cg: string | null): number | null => ownPrice(sp, p, rg, cg)?.price ?? boot.products.find((x) => x.id === p)?.prices.find((x) => x.rg === rg && x.cg === cg)?.price ?? null;
 
   useEffect(() => {
     let live = true;
-    (h.customer_id ? get(`customers/${h.customer_id}/prices`) : Promise.resolve([])).then((sp: any[]) => {
+    (h.customer_id ? get(`customers/${h.customer_id}/prices`) : Promise.resolve([])).then((sp: OwnPrice[]) => {
       if (!live) return;
-      setSpecial(sp);
+      setSpecial(sp); setRatesOf(h.customer_id);
       setLines((cur) => {
-        if (cur) return cur.map((l) => { const std = rateOf(sp, l.product_id, l.row_group, l.col_group); return { ...l, std, rate_cents: l.mine || std === null ? l.rate_cents : std }; });
+        if (cur) return cur.map((l) => { const std = rateOf(sp, l.product_id, l.row_group, l.col_group); const rate_cents = l.mine || std === null ? l.rate_cents : std; return { ...l, std, rate_cents, ...(!old && l.product_id && usual(sp, { ...l, rate_cents })) }; });
         if (old) return old.lines.map((l) => ({ ...l, key: newId(), std: rateOf(sp, l.product_id, l.row_group, l.col_group), keep: '', mine: true }));
         if (order) return order.sheets.filter((s) => sheetIds.includes(s.id)).flatMap((s) => sheetLines(s, s.cells, sp));
         return [empty()];
@@ -107,29 +117,33 @@ function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; 
     }, (e) => toast(e.message, true));
     return () => { live = false; };
   }, [h.customer_id]);
-  const sheetLines = (s: Sheet, cells: Cell[], sp: any[]): Draft[] => {
-          const p = boot.products.find((x) => x.id === s.product_id);
-          return summarise(s.layout, cells).rows.filter((r) => r.pcs > 0).map((r) => { const std = rateOf(sp, s.product_id, r.rg, r.cg); return { key: newId(), sheet_id: s.id, product_id: s.product_id, row_group: r.rg, col_group: r.cg, description: `${s.title} ${groupLabel(s.layout, r.rg, r.cg)}`.trim(), unit_label: s.unit_label, unit_pcs: s.unit_pcs, pcs: r.pcs, rate_cents: std as number, discountable: p?.discountable ?? 1, std, keep: '', mine: false }; });
+  const sheetLines = (s: Sheet, cells: Cell[], sp: OwnPrice[]): Draft[] => {
+          return summarise(s.layout, cells).rows.filter((r) => r.pcs > 0).map((r) => { const std = rateOf(sp, s.product_id, r.rg, r.cg); return { key: newId(), sheet_id: s.id, product_id: s.product_id, row_group: r.rg, col_group: r.cg, description: `${s.title} ${groupLabel(s.layout, r.rg, r.cg)}`.trim(), unit_label: s.unit_label, unit_pcs: s.unit_pcs, pcs: r.pcs, rate_cents: std as number, ...fresh(sp, { product_id: s.product_id, row_group: r.rg, col_group: r.cg }), std, keep: '', mine: false }; });
   };
   /** Puts a sheet's new quantities on the bill. Lines already there keep their rate and wording. null takes the sheet off. */
   const putSheet = (s: Sheet, cells: Cell[] | null) => {
     const cur = lines!, at = cur.findIndex((l) => l.sheet_id === s.id), rest = cur.filter((l) => l.sheet_id !== s.id);
-    const fresh = cells ? sheetLines(s, cells, special!).map((n) => { const was = cur.find((l) => l.sheet_id === s.id && l.row_group === n.row_group && l.col_group === n.col_group); return was ? { ...was, pcs: n.pcs } : n; }) : [];
-    rest.splice(at < 0 ? rest.length : at, 0, ...fresh);
+    const now = cells ? sheetLines(s, cells, special!).map((n) => { const was = cur.find((l) => l.sheet_id === s.id && l.row_group === n.row_group && l.col_group === n.col_group); return was ? { ...was, pcs: n.pcs } : n; }) : [];
+    rest.splice(at < 0 ? rest.length : at, 0, ...now);
     setLines(rest); setDirty(true); setOpen(null);
     setGrids((g) => { const { [s.id]: _, ...o } = g; return cells ? { ...o, [s.id]: cells } : o; });
   };
-  const empty = (): Draft => ({ key: newId(), sheet_id: null, product_id: null, row_group: null, col_group: null, description: '', unit_label: boot.units[0].label, unit_pcs: boot.units[0].pcs, pcs: null as any, rate_cents: null as any, discountable: 1, std: null, keep: '', mine: false });
+  const empty = (): Draft => ({ key: newId(), sheet_id: null, product_id: null, row_group: null, col_group: null, description: '', unit_label: boot.units[0].label, unit_pcs: boot.units[0].pcs, pcs: null as any, rate_cents: null as any, discountable: 1, discount_bp: null, std: null, keep: '', mine: false });
   const opts = useMemo(() => boot.products.filter((p) => p.active).flatMap((p) => p.layout.rowGroups.flatMap((r) => p.layout.colGroups.map((c) => ({ id: `${p.id}|${r.id}|${c.id}`, label: `${p.name} ${groupLabel(p.layout, r.id, c.id)}`.trim() })))), [boot.products]);
   if (!lines || !special) return <div className="empty muted">Loading</div>;
 
   const set = (k: string, c: Partial<Draft>) => { setLines(lines.map((l) => (l.key === k ? { ...l, ...c } : l))); setDirty(true); };
-  const used = lines.filter((l) => l.description || l.pcs !== null || l.sheet_id), ready = used.length > 0 && !used.some((l) => !l.description.trim() || !l.pcs || l.rate_cents === null || isBad(l.pcs, l.rate_cents)) && !isBad(h.value);
+  const used = lines.filter((l) => l.description || l.pcs !== null || l.sheet_id), ready = used.length > 0 && !used.some((l) => !l.description.trim() || !l.pcs || l.rate_cents === null || isBad(l.pcs, l.rate_cents, l.discount_bp)) && !isBad(h.value) && ratesOf === h.customer_id;
   const show = h.mode === 'amount' && h.show === 'hidden' ? 'amount' : h.show;
   let sum: ReturnType<typeof calcInvoice> | null = null, err = '';
-  const ok = used.map((l) => ({ ...l, pcs: l.pcs && !isBad(l.pcs) ? l.pcs : 0, rate_cents: l.rate_cents && !isBad(l.rate_cents) ? l.rate_cents : 0 }));
+  const ok = used.map((l) => ({ ...l, pcs: l.pcs && !isBad(l.pcs) ? l.pcs : 0, rate_cents: l.rate_cents && !isBad(l.rate_cents) ? l.rate_cents : 0, discount_bp: isBad(l.discount_bp) ? 0 : l.discount_bp }));
   try { sum = calcInvoice(ok, { mode: h.mode, value: h.value && !isBad(h.value) ? h.value : 0, show }); } catch (e) { err = (e as Error).message; }
-  const c = boot.customers.find((x) => x.id === h.customer_id);
+  const c = shopNow, bill = h.value && !isBad(h.value) ? h.value : 0;
+  // How the bill compares with what this shop usually gets.
+  const gets = !!c && (c.discount_bp > 0 || Object.values(c.discounts).some((x) => x > 0));
+  const asUsual = !!c && h.mode === 'percent' && bill === c.discount_bp && ok.every((l) => !l.product_id || lineRate(l, bill) === lineRate(usual(special, l), c.discount_bp));
+  const noDiscount = () => { setAuto(false); up({ mode: 'percent', value: null }); setLines(lines.map((l) => ({ ...l, discount_bp: null, blank: false }))); };
+  const useUsual = () => { setAuto(true); up({ mode: 'percent', value: c!.discount_bp || null, show: c!.discount_show }); setLines(lines.map((l) => ({ ...l, blank: false, ...(l.product_id ? usual(special, l) : { discount_bp: null }) }))); };
   const moved = !!old && h.customer_id !== old.customer_id, newKind = !!old && h.type_key !== old.type_key, paid = old?.payments ?? [], paidN = old?.payments_n ?? 0;
   const boxes = () => Object.entries(grids).flatMap(([sid, cells]) => {
     const was = billed(from!.sheets.find((s) => s.id === sid)!), at = (l: Cell[], x: Cell) => l.find((y) => y.r === x.r && y.c === x.c)?.s ?? 0;
@@ -138,7 +152,7 @@ function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; 
   const save = async (andPrint = false) => {
     if (!h.customer_id) throw new Error('Choose the customer first');
     if (!ready || !sum) throw new Error(err || 'Every line needs a quantity, a description and a rate');
-    const r = await put<Invoice>('invoices/' + iid, { type_key: h.type_key, title: h.title, show_company: h.show_company, customer_id: h.customer_id, order_id: old ? old.order_id : order?.id ?? null, sheet_ids: !old ? sheetIds : from ? Object.keys(grids) : undefined, ...(old && { number: newKind && h.fresh ? null : h.number, cells: boxes(), ...(moved && paidN > 0 && { move_payments: movePay }) }), date: h.date, due_date: h.due_date || null, discount_mode: h.mode, discount_value: h.value ?? 0, discount_show: show, notes: h.notes, lines: used.map(({ key, std, mine, ...l }) => l), expect_total: sum.total, version: old?.version });
+    const r = await put<Invoice>('invoices/' + iid, { type_key: h.type_key, title: h.title, show_company: h.show_company, customer_id: h.customer_id, order_id: old ? old.order_id : order?.id ?? null, sheet_ids: !old ? sheetIds : from ? Object.keys(grids) : undefined, ...(old && { number: newKind && h.fresh ? null : h.number, cells: boxes(), ...(moved && paidN > 0 && { move_payments: movePay }) }), date: h.date, due_date: h.due_date || null, discount_mode: h.mode, discount_value: h.value ?? 0, discount_show: show, notes: h.notes, lines: used.map(({ key, std, mine, blank, ...l }) => l), expect_total: sum.total, version: old?.version });
     unsaved.on = false; setDirty(false);
     if (used.some((l) => l.keep === 'standard')) await reload();
     nav('/bills/' + r.id, true);
@@ -162,27 +176,29 @@ function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; 
       <F label="Date"><Text type="date" v={h.date} set={(date) => up({ date })} /></F><F label="Pay before"><Text type="date" v={h.due_date} set={(due_date) => up({ due_date })} /></F>
       <div style={{ alignSelf: 'end' }}><Check on={h.show_company} set={(show_company) => up({ show_company })}>Print company details</Check></div>
     </div>
-    {moved && c && <section className="panel stack"><p>This bill moves from <b>{boot.customers.find((x) => x.id === old.customer_id)?.name}</b> to <b>{c.name}</b>, and what each of them owes changes with it.{from && Object.keys(grids).length > 0 && (from.sheets.some((s) => s.invoice_id && s.invoice_id !== old.id) ? ` Order ${from.number} is on another bill too, so it follows only when all its bills have the same customer.` : ` Order ${from.number} moves too.`)} The rates and discount stay as they are.</p>
+    {moved && c && <section className="panel stack"><p>This bill moves from <b>{boot.customers.find((x) => x.id === old.customer_id)?.name}</b> to <b>{c.name}</b>, and what each of them owes changes with it.{from && Object.keys(grids).length > 0 && (from.sheets.some((s) => s.invoice_id && s.invoice_id !== old.id) ? ` Order ${from.number} is on another bill too, so it follows only when all its bills have the same customer.` : ` Order ${from.number} moves too.`)} The rates and discount stay as they are, unless you change them below.</p>
       {paidN > 0 && <><p>{paid.length ? 'Received for this bill: ' : `${paidN} ${paidN === 1 ? 'payment was' : 'payments were'} received for this bill`}{paid.map((p) => `${p.number}, Rs ${formatMoney(p.amount_cents)} ${methodName(p.method).toLowerCase()}${p.cheque_no ? ' ' + p.cheque_no : ''}`).join('; ')}.</p><Seg label="Payments for this bill" v={movePay ? 'move' : 'keep'} set={(v) => setMovePay(v === 'move')} opts={[['move', 'Move the payments too'], ['keep', 'Leave them with the first customer']]} /></>}</section>}
     <section className="panel"><div><table className="table lines"><thead><tr><th style={{ width: '32%' }}>Description</th><th style={{ width: 170 }}>Quantity</th><th style={{ width: 200 }} className="num">Rate for one</th><th className="num">Rs.</th><th>Discount</th><th /></tr></thead><tbody>
       {lines.map((l) => {
         const k = used.indexOf(l), changed = l.product_id && l.rate_cents !== null && !isBad(l.rate_cents) && l.rate_cents !== l.std;
         return <tr key={l.key}>
-          <td>{l.sheet_id ? <Text v={l.description} set={(description) => set(l.key, { description })} aria-label="Description" /> : <Combo v={l.description} placeholder="Choose or type an item" opts={opts} free={(description) => set(l.key, { description, product_id: null, row_group: null, col_group: null, std: null, boxes: null })} pick={(p) => { const [pid, rg, cg] = p.id.split('|'), pr = boot.products.find((x) => x.id === pid)!, u = boot.units.find((x) => x.key === pr.unit_key) ?? boot.units[0], std = rateOf(special, pid, rg, cg); set(l.key, { description: p.label, product_id: pid, row_group: rg, col_group: cg, std, rate_cents: std as number, unit_label: u.label, unit_pcs: u.pcs, discountable: pr.discountable, mine: false, boxes: null }); }} />}{sizesOf(l)}</td>
+          <td>{l.sheet_id ? <Text v={l.description} set={(description) => set(l.key, { description })} aria-label="Description" /> : <Combo v={l.description} placeholder="Choose or type an item" opts={opts} free={(description) => set(l.key, { description, product_id: null, row_group: null, col_group: null, std: null, boxes: null, ...(l.product_id && { discountable: 1, discount_bp: null }) })} pick={(p) => { const [pid, rg, cg] = p.id.split('|'), pr = boot.products.find((x) => x.id === pid)!, u = boot.units.find((x) => x.key === pr.unit_key) ?? boot.units[0], std = rateOf(special, pid, rg, cg); set(l.key, { description: p.label, product_id: pid, row_group: rg, col_group: cg, std, rate_cents: std as number, unit_label: u.label, unit_pcs: u.pcs, ...fresh(special, { product_id: pid, row_group: rg, col_group: cg }), mine: false, boxes: null }); }} />}{sizesOf(l)}</td>
           <td>{l.sheet_id ? <div style={{ padding: '8px 0' }}><b>{formatQty(l.pcs, l.unit_pcs)}</b> {l.unit_label}{from && <> <button type="button" className="link small" aria-label={'Change quantity of ' + l.description} onClick={() => setOpen(from.sheets.find((s) => s.id === l.sheet_id)!)}>Change</button></>}</div> : <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}><QtyIn unit={l.unit_pcs} v={l.pcs} set={(pcs) => set(l.key, { pcs: pcs as number, ...(pcs !== l.pcs && { boxes: null }) })} aria-label="Quantity" /><select className="in" style={{ width: 82 }} aria-label="Unit" value={l.unit_label} onChange={(e) => { const u = boot.units.find((x) => x.label === e.target.value)!; set(l.key, { unit_label: u.label, unit_pcs: u.pcs }); }}>{[...new Set([...boot.units.map((u) => u.label), l.unit_label])].map((u) => <option key={u}>{u}</option>)}</select></div>}</td>
           <td><MoneyIn v={l.rate_cents} set={(v) => set(l.key, { rate_cents: v as number, mine: true })} aria-label={'Rate for ' + l.description} placeholder="Rate" />
             {changed && can('prices.special', 'products.edit') && <select className="in small" style={{ marginTop: 5, minHeight: 34, padding: 4 }} aria-label="Keep this rate" value={l.keep} onChange={(e) => set(l.key, { keep: e.target.value })}><option value="">This bill only</option>{can('prices.special') && <option value="customer">Always for this shop</option>}{can('products.edit') && <option value="standard">New standard price</option>}</select>}</td>
           <td className="num strong" style={{ paddingTop: 15 }}>{k >= 0 && sum ? formatMoney(sum.lines[k].amount) : ''}</td>
-          <td><Check on={!!l.discountable} set={(v) => set(l.key, { discountable: v ? 1 : 0 })}><span className="small">Yes</span></Check></td>
+          <td><div className="row off"><Check on={!!l.discountable} set={(v) => set(l.key, { discountable: v ? 1 : 0 })}><span className="small">Yes</span></Check>{h.mode === 'percent' && !!l.discountable && <><PercentIn v={l.blank ? null : l.discount_bp ?? h.value} set={(v) => set(l.key, { blank: v === null, discount_bp: v === null ? 0 : v === h.value ? null : v })} aria-label={'Discount percent for ' + (l.description || 'this line')} /><span className="small">%</span></>}</div></td>
           <td>{!l.sheet_id && <button className="x" aria-label="Remove line" onClick={() => { setLines(lines.filter((x) => x !== l)); setDirty(true); }}>×</button>}</td></tr>;
       })}</tbody></table></div>
       <div className="row" style={{ margin: '12px 0' }}><button className="btn" onClick={() => setLines([...lines, empty()])}>+ Add line</button>{from?.sheets.filter((s) => (!s.invoice_id || s.invoice_id === old!.id) && !lines.some((l) => l.sheet_id === s.id)).map((s) => <button key={s.id} className="btn" onClick={() => setOpen(s)}>+ {s.title} from {from.number}</button>)}{used.length > 0 && <span className="muted">Total quantity: {unitTotals(ok.filter((l) => l.pcs))}</span>}</div>
       <div className="totals">
         <div><span>Total</span><b>{formatMoney(sum?.gross ?? ok.reduce((a, l) => a + l.pcs * l.rate_cents, 0))}</b></div>
-        <div><span>Discount</span><span className="row" style={{ flexWrap: 'nowrap' }}><Seg label="Discount type" v={h.mode} set={(mode) => up({ mode, value: null })} opts={[['percent', '%'], ['amount', 'Rs']]} />{h.mode === 'percent' ? <PercentIn v={h.value} set={(value) => up({ value })} style={{ width: 90 }} aria-label="Discount percent" /> : <MoneyIn v={h.value} set={(value) => up({ value })} style={{ width: 110 }} aria-label="Discount amount" />}</span></div>
-        {!!h.value && <><div><span>On the printed bill</span><select className="in" style={{ width: 'auto' }} aria-label="Show discount" value={show} onChange={(e) => up({ show: e.target.value as DiscountShow })}>{h.mode === 'percent' && <option value="full">Show % and amount</option>}<option value="amount">Show amount only</option>{h.mode === 'percent' && <option value="hidden">Do not show it</option>}</select></div>
+        <div><span>Discount on the bill</span><span className="row" style={{ flexWrap: 'nowrap' }}><Seg label="Discount type" v={h.mode} set={(mode) => up({ mode, value: null })} opts={[['percent', '%'], ['amount', 'Rs']]} />{h.mode === 'percent' ? <PercentIn v={h.value} set={(value) => up({ value })} style={{ width: 90 }} aria-label="Discount percent" /> : <MoneyIn v={h.value} set={(value) => up({ value })} style={{ width: 110 }} aria-label="Discount amount" />}</span></div>
+        {(!!h.value || !!sum?.discount) && <><div><span>On the printed bill</span><select className="in" style={{ width: 'auto' }} aria-label="Show discount" value={show} onChange={(e) => up({ show: e.target.value as DiscountShow })}>{h.mode === 'percent' && <option value="full">Show % and amount</option>}<option value="amount">Show amount only</option>{h.mode === 'percent' && <option value="hidden">Do not show it</option>}</select></div>
           {show === 'hidden' && <p className="small muted">The customer sees reduced rates and no discount line.</p>}
-          {sum && <div><span>Discount{h.mode === 'percent' && !isBad(h.value) ? ` ${formatPercent(h.value)}%` : ''}{sum.base !== sum.gross ? ` on ${formatMoney(sum.base)}` : ''}</span><b>- {formatMoney(sum.discount)}</b></div>}</>}
+          {h.mode === 'amount' && sum && <div><span>Discount{sum.base !== sum.gross ? ` on ${formatMoney(sum.base)}` : ''}</span><b>- {formatMoney(sum.discount)}</b></div>}</>}
+        {sum?.parts.map((p) => <div key={p.bp}><span>Discount {formatPercent(p.bp)}%{p.base !== sum!.gross ? ` on ${formatMoney(p.base)}` : ''}</span><b>- {formatMoney(p.discount)}</b></div>)}
+        {(gets || !!sum?.discount) && <div className="row"><span className="small muted">{gets && asUsual ? `The usual discount of ${c!.name}` : sum?.discount ? 'Set for this bill only' : 'No discount on this bill'}</span><span className="row">{gets && !asUsual && <button type="button" className="link small" onClick={useUsual}>Use the usual discount</button>}{!!sum?.discount && <button type="button" className="link small" onClick={noDiscount}>No discount on this bill</button>}</span></div>}
         <div className="big"><span>To pay</span><span>Rs {formatMoney(sum?.total ?? 0)}</span></div>{err && <p className="note red">{err}</p>}
       </div></section>
     <div className="panel"><F label="Note printed on the bill"><textarea className="in" value={h.notes} onChange={(e) => up({ notes: e.target.value })} /></F></div>
