@@ -5,7 +5,7 @@ import http from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { read, toSql } from '../scripts/restore.mjs';
+import { read, toCommands, toSql } from '../scripts/restore.mjs';
 const base = process.argv[2], K = 'a'.repeat(64), dir = '.wrangler/test-backup';
 const files = new Map(), log = []; let failUploads = false, n = 0;
 const google = http.createServer((q, r) => {
@@ -48,6 +48,7 @@ try {
   const back = read(f), text = JSON.stringify(back.rows);
   const d1 = path.join(dir, 'v3/d1/miniflare-D1DatabaseObject'), src = new DatabaseSync(path.join(d1, fs.readdirSync(d1).find((x) => x.endsWith('.sqlite') && x !== 'metadata.sqlite')), { readOnly: true }), dst = new DatabaseSync(':memory:');
   const hash = src.prepare('SELECT hash, salt FROM users').get(); assert(!text.includes(hash.hash) && !text.includes(hash.salt)); assert.equal(back.rows.sessions.length, 0); assert.equal(back.rows.users.length, 1);
+  assert(toCommands(back).every((x) => Buffer.byteLength(x) < 100_000), 'Cloudflare refuses a command over 100 KB');
   dst.exec('BEGIN;' + toSql(back) + 'COMMIT;'); assert.deepEqual(dst.prepare('PRAGMA foreign_key_check').all(), []);
   let compared = 0;
   for (const t of back.head.tables) {
