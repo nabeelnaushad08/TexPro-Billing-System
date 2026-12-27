@@ -133,7 +133,7 @@ const routes: [string, RegExp, Who, Handler][] = ([
  * Pages that refresh by themselves mostly ask for something that has not changed. Every save puts a new mark in the settings,
  * and the answer to these carries that mark, so asking again costs 3 rows instead of thousands (web/api.ts sends it back).
  * The mark is read before the data and changed after a save, so an old answer can never look new. What changes without
- * a save here (campaigns going out, the clock) shows within ten minutes.
+ * a save here (messages delivered, the clock) shows within ten minutes.
  */
 const MARKED = /^\/api\/(bootstrap|dashboard|alerts|orders|invoices|payments|expenses|(customers|suppliers)\/balances|stock|stock\/open|deliveries|reports|reports\/profit)$/;
 const tagFor = async (env: AppEnv, req: Request, url: URL) => (await sha256([await markNow(env), req.headers.get('cookie'), url.pathname, url.search].join('|'))).slice(0, 32);

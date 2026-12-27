@@ -1,6 +1,6 @@
 // Sends campaigns by itself. Runs once a minute, a few messages at a time, so it stays inside the limits of every service.
 // Each message is marked "sending" before it goes out. If anything breaks halfway it is reported, never sent twice.
-import { type AppEnv, HttpError, all, mustHaveChanged, one, save, stmt } from './lib';
+import { type AppEnv, HttpError, all, mustHaveChanged, newMark, one, save, stmt } from './lib';
 import { products } from './catalog';
 import { type MailBox, type WaBox, unlock } from './vault';
 import { type Mail, MailError, Smtp, compose } from './smtp';
@@ -146,11 +146,11 @@ async function whatsapps(env: AppEnv, now: number) {
 export async function tick(env: AppEnv, now = Date.now()) {
   const step = async (what: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { console.error('Campaign step failed', what, e); } };
   await step('stale', () => stmt(env, `UPDATE campaign_sends SET status = 'failed', error = 'Sending was interrupted, so this may or may not have arrived' WHERE status = 'sending' AND at < ?`, now - 10 * 60e3).run());
-  await step('begin', async () => { for (const c of await all(env, `SELECT * FROM campaigns WHERE status = 'scheduled' AND send_at <= ? ORDER BY send_at LIMIT 2`, now)) await begin(env, c, now); });
+  await step('begin', async () => { for (const c of await all(env, `SELECT * FROM campaigns WHERE status = 'scheduled' AND send_at <= ? ORDER BY send_at LIMIT 2`, now)) { await begin(env, c, now); await newMark(env); } }); // the home pages must show it straight away
   await step('templates', async () => {
     const list = await pendingTemplates(env, now - 3 * 60e3);
     if (list.length) { const box = await unlock<WaBox>(env, '_wa'); if (box) for (const t of list) await advanceTemplate(env, box, t.name); }
   });
   await Promise.all([step('email', () => emails(env, now)), step('whatsapp', () => whatsapps(env, now))]);
-  await step('finish', () => stmt(env, `UPDATE campaign_runs SET status = 'done' WHERE status = 'sending' AND NOT EXISTS (SELECT 1 FROM campaign_sends s WHERE s.run_id = campaign_runs.id AND s.status IN ('queued','sending','hand'))`).run());
+  await step('finish', async () => { if ((await stmt(env, `UPDATE campaign_runs SET status = 'done' WHERE status = 'sending' AND NOT EXISTS (SELECT 1 FROM campaign_sends s WHERE s.run_id = campaign_runs.id AND s.status IN ('queued','sending','hand'))`).run()).meta.changes) await newMark(env); });
 }
