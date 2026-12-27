@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcInvoice, formatMoney, formatQty, isDate, parseMoney, parseQty, settle, summarise } from '../shared/calc';
+import { calcInvoice, formatMoney, formatQty, isDate, netCost, parseMoney, parseQty, settle, summarise } from '../shared/calc';
 import type { Cell, Layout } from '../shared/types';
 
 const line = (doz: number, rate: number, discountable = 1) => ({ pcs: parseQty(String(doz), 12)!, rate_cents: rate * 100, discountable });
@@ -22,6 +22,16 @@ describe('quantities', () => {
   });
   it('writes back every quantity so it reads the same', () => {
     for (const u of [1, 2, 3, 7, 10, 12, 144]) for (let p = 0; p <= 600; p++) expect(parseQty(formatQty(p, u), u)).toBe(p);
+  });
+});
+
+describe('real cost', () => {
+  it('takes the supplier discount off, to the nearest cent', () => {
+    expect(netCost(20000, 1000)).toBe(18000);
+    expect(netCost(15550, 725)).toBe(14423); // 14422.625
+    expect(netCost(20000, 0)).toBe(20000);
+    expect(netCost(20000, 10000)).toBe(0);
+    expect(netCost(null, 1000)).toBeNull();
   });
 });
 

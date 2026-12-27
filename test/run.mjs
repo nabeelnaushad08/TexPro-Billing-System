@@ -2,7 +2,7 @@
 // node test/run.mjs api        node test/run.mjs ui <folder for pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-const [name, ...rest] = process.argv.slice(2), port = name === 'ui' ? 8801 : 8802, dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
+const [name, ...rest] = process.argv.slice(2), port = Number(process.env.TEST_PORT) || (name === 'ui' ? 8801 : 8802), dir = `.wrangler/test-${name}`, wr = 'node_modules/wrangler/bin/wrangler.js';
 fs.rmSync(dir, { recursive: true, force: true });
 execFileSync(process.execPath, [wr, 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir], { stdio: 'ignore', env: { ...process.env, CI: '1' } });
 const s = spawn(process.execPath, [wr, 'dev', '--port', port, '--inspector-port', port + 1000, '--persist-to', dir, '--var', 'SETUP_CODE:TEST-CODE', '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'] });

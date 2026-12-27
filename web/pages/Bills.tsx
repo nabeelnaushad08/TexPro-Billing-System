@@ -7,6 +7,7 @@ import { Preview, Share } from '../Share';
 import { A, Loading, nav, unsaved, useLoad, useStore, useUnsaved } from '../store';
 import { Badge, billState, Check, Combo, CustomerPick, Do, F, Icon, isBad, Modal, MoneyIn, PercentIn, QtyIn, Seg, Text } from '../ui';
 import { PaymentForm } from './Money';
+import { BillProfit } from './Profit';
 
 export function BillList() {
   const l = useLoad<any[]>('invoices'), [find, setFind] = useState(''), [show, setShow] = useState('all'), now = today();
@@ -43,6 +44,7 @@ function BillView({ i, l }: { i: BillData; l: { reload: () => void; set: (d: Bil
         <div className="row" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}><span style={{ flex: 1 }}>{i.customer_balance < 0 ? 'Customer has paid ahead' : 'Customer owes in all'}</span><b>{formatMoney(Math.abs(i.customer_balance))}</b></div>
         {i.discount_cents > 0 && <p className="small muted">Discount given: Rs {formatMoney(i.discount_cents)}{i.discount_show === 'hidden' && '. Not shown on the bill: the printed rates are already reduced.'}</p>}
         {i.order_id && <A to={'/orders/' + i.order_id}>Order {i.order_number}</A>}</div></section>
+        {!i.void && <BillProfit id={id} />}
         {!!log.data?.length && <section className="panel"><h2>History</h2><div className="stack small">{log.data.map((x) => <div key={x.id}>{x.action} <span className="muted">{x.detail && `${x.detail}, `}{x.user_name}, {new Date(x.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span></div>)}</div></section>}</div></div>
     {pay && <Modal title="Receive payment" close={() => setPay(false)}><PaymentForm direction="in" party={c.id} invoice={{ id: i.id, number: i.number, left }} done={() => { setPay(false); l.reload(); }} /></Modal>}
   </>;
