@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcInvoice, formatMoney, formatQty, isDate, netCost, parseMoney, parseQty, settle, summarise } from '../shared/calc';
+import { calcInvoice, formatMoney, formatQty, isDate, netCost, parseMoney, parseQty, settle, summarise, usualDiscount } from '../shared/calc';
 import type { Cell, Layout } from '../shared/types';
 
 const line = (doz: number, rate: number, discountable = 1) => ({ pcs: parseQty(String(doz), 12)!, rate_cents: rate * 100, discountable });
@@ -81,6 +81,40 @@ describe('bill', () => {
         expect(b.lines.every((l) => l.net >= 0)).toBe(true);
       }
     }
+  });
+  it('takes a different discount off single lines', () => {
+    const lines = [line(1, 100), { ...line(1, 200), discount_bp: 500 }, { ...line(1, 50), discount_bp: 0 }, line(1, 10, 0)];
+    const b = calcInvoice(lines, { mode: 'percent', value: 1000, show: 'full' });
+    expect(b.parts).toEqual([{ bp: 1000, base: 120000, discount: 12000 }, { bp: 500, base: 240000, discount: 12000 }]);
+    expect([b.gross, b.discount, b.total]).toEqual([432000, 24000, 408000]);
+    expect(b.lines.map((l) => l.net)).toEqual([108000, 228000, 60000, 12000]);
+    const h = calcInvoice(lines, { mode: 'percent', value: 0, show: 'hidden' });
+    expect(h.lines.map((l) => l.netRate)).toEqual([10000, 19000, 5000, 1000]);
+    expect(calcInvoice(lines, { mode: 'amount', value: 1000, show: 'full' }).discount).toBe(1000);
+  });
+  it('always adds up when lines have their own discounts', () => {
+    let seed = 11;
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let i = 0; i < 3000; i++) {
+      const lines = Array.from({ length: 1 + rnd(9) }, () => ({ pcs: 1 + rnd(500), rate_cents: rnd(90000), discountable: rnd(4) ? 1 : 0, discount_bp: rnd(2) ? null : rnd(4) * 500 }));
+      for (const show of ['full', 'amount', 'hidden'] as const) {
+        const b = calcInvoice(lines, { mode: 'percent', value: rnd(10001), show });
+        expect(b.lines.reduce((a, l) => a + l.net, 0)).toBe(b.total);
+        expect(b.parts.reduce((a, p) => a + p.discount, 0)).toBe(b.discount);
+        expect(b.gross - b.discount).toBe(b.total);
+        expect(b.lines.every((l) => l.net >= 0 && l.net <= l.amount)).toBe(true);
+      }
+    }
+  });
+  it('knows what a shop usually gets, and never takes a discount off twice', () => {
+    const c = { discounts: { b: 500, c: 0, socks: 300 } }, p = (id: string, discountable = 1) => ({ id, discountable });
+    expect(usualDiscount(c, p('a'))).toEqual({ discountable: 1, discount_bp: null });
+    expect(usualDiscount(c, p('b'))).toEqual({ discountable: 1, discount_bp: 500 });
+    expect(usualDiscount(c, p('c'))).toEqual({ discountable: 0, discount_bp: null });
+    expect(usualDiscount(c, p('socks', 0))).toEqual({ discountable: 1, discount_bp: 300 });
+    expect(usualDiscount(c, p('other', 0))).toEqual({ discountable: 0, discount_bp: null });
+    expect(usualDiscount(c, p('b'), { plus_discount: 0 })).toEqual({ discountable: 0, discount_bp: null });
+    expect(usualDiscount(c, p('b'), { plus_discount: 1 })).toEqual({ discountable: 1, discount_bp: 500 });
   });
   it('refuses a discount bigger than the bill', () => {
     expect(() => calcInvoice([line(1, 10)], { mode: 'amount', value: 12001, show: 'full' })).toThrow();

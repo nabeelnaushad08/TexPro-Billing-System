@@ -81,7 +81,7 @@ export function Combo({ opts, v, pick, placeholder, onNew, newLabel, free, autoF
   </div>;
 }
 
-export const blankCustomer = (name = ''): Customer => ({ id: newId(), name, contact: '', town: '', phone: '', whatsapp: '', email: '', address: '', phone2: '', lat: null, lng: null, discount_bp: 0, discount_show: 'full', bill_type: null, credit_days: 0, credit_limit_cents: 0, opening_cents: 0, notes: '', active: 1 });
+export const blankCustomer = (name = ''): Customer => ({ id: newId(), name, contact: '', town: '', phone: '', whatsapp: '', email: '', address: '', phone2: '', lat: null, lng: null, discount_bp: 0, discount_show: 'full', discounts: {}, details: [], bill_type: null, credit_days: 0, credit_limit_cents: 0, opening_cents: 0, notes: '', active: 1 });
 export function CustomerPick({ id, set, disabled }: { id: string | null; set: (id: string) => void; disabled?: boolean }) {
   const { boot, reload, can } = useStore(), [adding, setAdding] = useState<Customer | null>(null);
   const cur = boot.customers.find((c) => c.id === id);

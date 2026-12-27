@@ -24,7 +24,13 @@ export interface Party {
   lat: number | null; lng: number | null;
   opening_cents: number; notes: string; active: number;
 }
-export interface Customer extends Party { town: string; discount_bp: number; discount_show: DiscountShow; bill_type: string | null; credit_days: number; credit_limit_cents: number }
+export interface Detail { label: string; value: string }
+/** A price for one shop only. plus_discount = the usual discount is taken off it too. */
+export interface OwnPrice { product_id: string; rg: string; cg: string; price: number; plus_discount: number }
+export interface Customer extends Party {
+  town: string; discount_bp: number; discount_show: DiscountShow; /** Products with a discount of their own, 0 = none. The rest follow discount_bp. */ discounts: Record<string, number>;
+  /** Whatever else is worth keeping about them, with names people choose themselves. */
+  details: Detail[]; bill_type: string | null; credit_days: number; credit_limit_cents: number }
 export type Supplier = Party;
 export interface BillType { key: string; title: string; show_company: number; prefix: string; next: number; sort: number; active: number }
 export interface CompanyPhone { name: string; number: string; show: boolean }
@@ -43,6 +49,8 @@ export interface Order {
 export interface Line {
   id?: string; sheet_id: string | null; product_id: string | null; row_group: string | null; col_group: string | null;
   description: string; unit_label: string; unit_pcs: number; pcs: number; rate_cents: number; discountable: number;
+  /** This line's own discount. null = the discount of the whole bill. */
+  discount_bp?: number | null;
   amount_cents?: number; net_cents?: number;
   /** The exact sizes of a line that did not come from an order sheet. null = not said, so stock did not change. */
   boxes?: Box[] | null;

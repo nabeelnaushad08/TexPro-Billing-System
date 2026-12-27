@@ -30,6 +30,8 @@ Rules worth keeping:
 - Every box in every count is kept in `stock_counts`, also when nothing was different. A count is refused if stock moved while counting.
 - Goods returned are in `return_items`, with the cost of the original bill when it is known. Damaged goods do not go back into stock.
 - A delivery person gets only the deliveries given to them. What they collect becomes a payment once the office has it in hand, never before.
+- A discount is copied onto the bill when it is made: one percentage for the bill (`discount_value`) and, where a line differs, its own (`invoice_lines.discount_bp`). Changing a customer's usual discount never changes a bill.
+- `usualDiscount` in `shared/calc.ts` decides what a customer gets on an item. A special price gets no more off, unless `customer_prices.plus_discount` says so, so a discount is never taken twice.
 - Balances are worked out from the bills and payments each time, not stored.
 - Campaign messages are marked as sending before they go. One that may already have gone is reported, never sent again.
 - A person who presses Stop gets no campaign on any channel. Only that person can undo it.
@@ -59,6 +61,7 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
     node test/run.mjs deliveries      deliveries and who may see them (build first)
     node test/run.mjs deliveries-ui   a delivery from the office to the phone and back (build first)
     npm run test:ui                   the real screens, in the installed Chrome
+    npm run test:customers            usual discounts and customer details
     npm run test:roles                one login of each kind, and what each may open
     npm run test:campaigns            campaigns, with pretend mail and WhatsApp services
     npm run deploy                    checks, builds, updates the live database and goes live
