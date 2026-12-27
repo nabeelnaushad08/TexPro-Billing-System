@@ -51,6 +51,16 @@ try {
     await p.setViewportSize({ width: 390, height: 844 }); await p.goto(base); await p.locator('h1').first().waitFor(); await p.waitForTimeout(500); await p.screenshot({ path: `${out}/phone-${user}.png`, fullPage: true });
     const w = await p.evaluate(() => document.documentElement.scrollWidth); assert(w <= 391, `${user} home is ${w} wide on a phone`);
   }));
+
+  // Someone who bills but may not open orders, payments or customers can still change a bill that came from an order.
+  const p = await open(); await signIn(p, 'acc');
+  await p.goto(base + '/orders'); await p.getByRole('link', { name: 'ORD-0001' }).click(); await p.getByRole('button', { name: 'Make bill' }).click(); await p.getByText('Bill for order').waitFor();
+  for (const r of await p.getByLabel(/^Rate for/).all()) await r.fill('100');
+  await p.getByRole('button', { name: 'Save bill' }).click(); await p.getByRole('link', { name: 'Edit bill' }).waitFor(); const bill = p.url(), total = await p.locator('.panel .row b').first().innerText();
+  await o.evaluate(async () => { const u = (await (await fetch('/api/users')).json()).find((x) => x.username === 'acc'); const r = await fetch('/api/users/' + u.id, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: u.name, role: 'accounts', active: 1, changes: { 'orders.view': 0, 'payments.view': 0, 'customers.edit': 0, 'customers.money': 0 } }) }); if (!r.ok) throw new Error(await r.text()); });
+  await p.goto(bill + '/edit'); await p.getByText('Edit bill').first().waitFor(); assert.equal(await p.getByText("Correct this customer's name").count(), 0); assert.equal(await p.getByRole('button', { name: /^Change quantity/ }).count(), 0);
+  await p.getByLabel('Note printed on the bill').fill('Leave at the back door'); await p.screenshot({ path: `${out}/edit-few.png`, fullPage: true }); await p.getByRole('button', { name: 'Save changes' }).click();
+  await p.getByText('Before it was changed').waitFor(); assert.equal(await p.locator('.panel .row b').first().innerText(), total); await p.screenshot({ path: `${out}/bill-few.png`, fullPage: true });
   assert.deepEqual(errors, []); console.log('ALL LOGINS PASSED');
 } catch (e) { console.log(String(e.stack).slice(0, 1500), '\nerrors:', errors); process.exitCode = 1; }
 await b.close();

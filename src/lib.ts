@@ -46,6 +46,13 @@ export const optId = (v: unknown, name?: string) => (v ? id(v, name) : null);
 export function audit(c: Ctx, action: string, detail: string, ref: string | null = null) {
   return stmt(c.env, 'INSERT INTO audit (user_name, user_id, action, detail, ref_id) VALUES (?,?,?,?,?)', c.user.name, c.user.id, action, detail, ref);
 }
+/** What a person changed, in words: "Phone 077 to 078; Discount 10% to 12%". */
+export function changes(old: any, now: any, parts: Record<string, [label: string, show?: (v: any) => string]>): string {
+  return Object.entries(parts).filter(([k]) => String(old[k] ?? '') !== String(now[k] ?? '')).map(([k, [label, show]]) => {
+    const f = (v: any) => (v === null || v === undefined || v === '' ? 'nothing' : show ? show(v) : String(v));
+    return `${label} ${f(old[k])} to ${f(now[k])}`;
+  }).join('; ');
+}
 export function ownerOnly(c: Ctx) {
   if (c.user.role !== 'owner') throw new HttpError(403, 'Only the owner can do this');
 }

@@ -23,8 +23,11 @@ export interface Party {
 export interface Customer extends Party { town: string; discount_bp: number; discount_show: DiscountShow; bill_type: string | null; credit_days: number; credit_limit_cents: number }
 export type Supplier = Party;
 export interface BillType { key: string; title: string; show_company: number; prefix: string; next: number; sort: number; active: number }
-export interface Company { name: string; address: string; phone: string; email: string; reg: string; bank: string; footer: string }
-export interface Prefs { chequeDays: number; countryCode: string; billPaper: Paper; categories: string[] }
+export interface CompanyPhone { name: string; number: string; show: boolean }
+/** Parts of the company details that can be left off the printed papers. */
+export type CompanyPart = 'logo' | 'address' | 'email' | 'reg' | 'bank' | 'footer';
+export interface Company { name: string; address: string; phones: CompanyPhone[]; email: string; reg: string; bank: string; footer: string; hide: CompanyPart[] }
+export interface Prefs { chequeDays: number; countryCode: string; billPaper: Paper; categories: string[]; copiesOn?: boolean; copies?: number }
 export type Paper = 'A4' | 'A5' | '80' | '58';
 /** perms is worked out by the server from the job and the owner's changes. */
 export interface User { id: string; username: string; name: string; role: Role; perms: Perm[]; phone: string; works_for: WorksFor; active?: number }
@@ -42,8 +45,10 @@ export interface Invoice {
   id: string; number: string; type_key: string; title: string; show_company: number; customer_id: string; order_id: string | null;
   date: string; due_date: string | null; discount_mode: 'percent' | 'amount'; discount_value: number; discount_show: DiscountShow;
   gross_cents: number; discount_cents: number; total_cents: number; notes: string; void: number; version: number; lines: Line[];
-  paid_cents?: number;
+  paid_cents?: number; payments_n?: number; payments?: Pick<Payment, 'id' | 'number' | 'date' | 'method' | 'amount_cents' | 'cheque_no' | 'cheque_status'>[];
 }
+/** A bill as it was before a change. */
+export interface InvoiceVersion { version: number; number: string; at: string; user_name: string; data: Invoice & { customer: Customer } }
 export interface Payment {
   id: string; number: string; direction: 'in' | 'out'; customer_id: string | null; supplier_id: string | null; party_name?: string;
   invoice_id: string | null; invoice_number?: string | null; date: string; method: 'cash' | 'cheque' | 'bank' | 'return'; amount_cents: number;
