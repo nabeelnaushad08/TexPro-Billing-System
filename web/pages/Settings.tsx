@@ -14,7 +14,7 @@ import { blankCustomer, Check, Do, F, isBad, save, Tabs, Text, WholeIn } from '.
 type Tab = 'company' | 'bills' | 'print' | 'maps' | 'reminders' | 'whatsapp' | 'users' | 'me' | 'data';
 export function Settings() {
   const { owner, can } = useStore(), edit = can('settings.edit'), { q } = useRoute(), [tab, setTab] = useState<Tab>((q.get('tab') as Tab) ?? (edit ? 'company' : 'me'));
-  const opts: [Tab, string][] = [['company', 'Company'], ['bills', 'Bills and numbers'], ['print', 'Printing'], ['maps', 'Maps'], ['reminders', 'Reminders'], ['whatsapp', 'WhatsApp to owners'], ['users', 'People'], ['me', 'My password'], ['data', owner ? 'Backup and history' : 'History']];
+  const opts: [Tab, string][] = [['company', 'Company'], ['bills', 'Bills and numbers'], ['print', 'Printing'], ['maps', 'Maps'], ['reminders', 'Reminders'], ['whatsapp', 'Reminders to owners'], ['users', 'People'], ['me', 'My password'], ['data', owner ? 'Backup and history' : 'History']];
   const shown = opts.filter(([k]) => (k === 'company' || k === 'bills' || k === 'maps' ? edit : k === 'users' || k === 'whatsapp' ? owner : k === 'data' ? can('activity.view') : true));
   return <><div className="head"><h1>Settings</h1></div><Tabs v={tab} set={setTab} opts={shown} />
     {tab === 'company' && edit && <CompanyTab />}{tab === 'bills' && edit && <BillsTab />}{tab === 'print' && <PrintTab />}{tab === 'maps' && edit && <MapsTab />}{tab === 'reminders' && <RemindTab />}{tab === 'whatsapp' && owner && <OwnersTab />}{tab === 'users' && owner && <People />}{tab === 'me' && <MeTab />}{tab === 'data' && can('activity.view') && <DataTab />}</>;

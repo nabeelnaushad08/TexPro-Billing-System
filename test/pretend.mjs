@@ -23,7 +23,7 @@ export async function pretend(base) {
     const u = new URL(q.url, 'http://x'), path = u.pathname.replace(/^\/v[\d.]+\//, ''), out = (o, code = 200) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
     if (path === 'debug_token') return out(/ 1000003\|appsecret$/.test(q.headers.authorization ?? '') ? { data: { is_valid: true, expires_at: rule.ends ?? 0 } } : { error: { code: 190, message: 'Bad app' } });
     if (!/ goodtoken$/.test(q.headers.authorization ?? '')) return out({ error: { code: 190, message: 'Bad token' } }, 401);
-    if (path === '1000001') return out({ display_phone_number: '+94 11 000 0000', verified_name: 'Pretend Shop' });
+    if (path === '1000001') return out({ display_phone_number: '+94 11 000 0000', verified_name: 'Pretend Shop', account_mode: rule.mode ?? 'LIVE' });
     if (path === '1000003/uploads') return out({ id: 'upload:abc' });
     if (path === 'upload:abc') return out(b[0] === 0xff && b[1] === 0xd8 ? { h: 'handle1' } : { error: { code: 100, message: 'not a jpeg' } }, b[0] === 0xff ? 200 : 400);
     if (path === '1000002/message_templates' && q.method === 'GET') return out({ data: [...templates.values()].filter((t) => t.name === u.searchParams.get('name')).map((t) => ({ name: t.name, status: t.status, category: rule.category ?? String(t.category).toUpperCase(), rejected_reason: t.reason ?? 'NONE' })) });

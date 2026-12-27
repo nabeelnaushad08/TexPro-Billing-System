@@ -123,7 +123,7 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     out.push({ kind, need: [who], level: (o.due_date ? o.due_date <= now : age >= 3) ? 'now' : 'soon', link: `/orders/${o.id}`, text: `${text} ${o.name}, ${o.number}`, detail: o.due_date ? `Needed ${when(o.due_date, now)}` : `Waiting for ${age} days` });
   }
   if (trouble) out.push({ need: [], kind: 'backup', level: 'now', link: '/settings?tab=data', text: 'Check the backup', detail: trouble });
-  if (unsent) out.push({ need: [], kind: 'whatsapp', level: 'now', link: '/settings?tab=whatsapp', text: 'Check the WhatsApp reminders', detail: unsent });
+  if (unsent) out.push({ need: [], kind: 'whatsapp', level: 'now', link: '/settings?tab=whatsapp', text: 'Check the reminders to the owners', detail: unsent });
   const name = new Map(names.map((n) => [n.id, n.name]));
   for (const [cid, l] of ledgers) {
     const late = l.bills.filter((b) => b.due_date && b.due_date < now && l.paid.get(b.id)! < b.total);

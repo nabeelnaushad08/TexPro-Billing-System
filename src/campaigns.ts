@@ -33,7 +33,7 @@ export async function overview(c: Ctx) {
   ]);
   const by = new Map<string, Record<string, number>>();
   for (const x of counts) by.set(x.id, { ...by.get(x.id), [x.status]: x.n });
-  return { campaigns: campaigns.map((x) => ({ ...x, counts: by.get(x.id) ?? {} })), lists, stops, ...(c.user.role === 'owner' ? { mail, wa, hook: `${c.url.origin}/hook/whatsapp` } : { mail: mail && { user: mail.user }, wa: wa && { shown: wa.shown } }) };
+  return { campaigns: campaigns.map((x) => ({ ...x, counts: by.get(x.id) ?? {} })), lists, stops, ...(c.user.role === 'owner' ? { mail, wa, hook: `${c.url.origin}/hook/whatsapp` } : { mail: mail && { user: mail.user }, wa: wa && { shown: wa.shown, paid: !!wa.paid } }) };
 }
 
 export async function detail(c: Ctx) {
@@ -58,7 +58,7 @@ export async function saveCampaign(c: Ctx) {
   const send_at = action === 'now' ? now : b.send_at == null ? null : int(b.send_at, 'Time', 1, 4e12), anchor = Number(toLocal(send_at ?? now).slice(8, 10));
   if (prices === 'cost' && repeat !== 'none') throw new HttpError(400, 'Cost prices can only be sent once, not again and again');
   const [mail, box] = await Promise.all([shown(c.env, '_mail'), wa ? shown(c.env, '_wa') : null]);
-  const hand = wa && (!box || b.by_hand) ? 1 : 0;
+  const hand = wa && (!box?.paid || b.by_hand) ? 1 : 0;
   let template: Awaited<ReturnType<typeof templateFor>> | null = null;
   if (go) {
     if (!wa && !em) throw new HttpError(400, 'Choose WhatsApp, email or both');
@@ -163,14 +163,22 @@ export async function connectMail(c: Ctx) {
 }
 export async function connectWhatsapp(c: Ctx) {
   const b = c.body, num = (v: unknown, n: string) => { const s = str(v, n, 40, true); if (!/^\d{5,30}$/.test(s)) throw new HttpError(400, `${n} should be only digits`); return s; };
-  const open = { phoneId: num(b.phoneId, 'Phone number ID'), wabaId: num(b.wabaId, 'Business account ID'), appId: num(b.appId, 'App ID'), daily: int(b.daily, 'Most people in a day', 1, 100000), shown: '', verify: random(16) };
+  const open = { phoneId: num(b.phoneId, 'Phone number ID'), wabaId: num(b.wabaId, 'Business account ID'), appId: num(b.appId, 'App ID'), daily: int(b.daily, 'Most people in a day', 1, 100000), shown: '', verify: random(16), test: false, paid: false };
   const token = str(b.token, 'Access token', 1000, true), secret = str(b.secret, 'App secret', 200, true);
   try {
     const p = await graph(c.env, token, `${open.phoneId}?fields=display_phone_number,verified_name`);
     open.shown = `${p.verified_name ?? ''} ${p.display_phone_number ?? ''}`.trim();
     await graph(c.env, token, `${open.wabaId}/message_templates?limit=1&fields=name`);
+    // Unless Meta says so itself, the number counts as one that can be charged.
+    open.test = (await graph(c.env, token, `${open.phoneId}?fields=account_mode`).catch(() => null))?.account_mode === 'SANDBOX';
   } catch (e) { throw new HttpError(400, `WhatsApp did not accept these details: ${e instanceof WaError ? e.message : 'it could not be reached'}`); }
   await save(c.env, [await lock(c.env, '_wa', open, { token, secret }), again(c, 'whatsapp'), ...reconnected(c.env), audit(c, 'Connected WhatsApp Business', open.shown)]);
+  return { ok: true };
+}
+/** Campaigns to customers by automatic WhatsApp cost money, so they stay off until the owner says yes. */
+export async function allowPaid(c: Ctx) {
+  const on = c.body.on === true;
+  await save(c.env, [stmt(c.env, `UPDATE settings SET value = json_set(value, '$.open.paid', json(?)) WHERE key = '_wa'`, on ? 'true' : 'false'), audit(c, on ? 'Allowed WhatsApp campaigns that Meta charges for' : 'Stopped WhatsApp campaigns that Meta charges for', '')]);
   return { ok: true };
 }
 export async function disconnect(c: Ctx) {

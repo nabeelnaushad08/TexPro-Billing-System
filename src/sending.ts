@@ -127,6 +127,7 @@ async function whatsapps(env: AppEnv, now: number) {
   const rows = await take(env, 'whatsapp', n, now);
   if (!rows.length) return;
   if (!box) return void (await hold(env, rows, 'Connect WhatsApp Business to send these', 15 * 60e3));
+  if (!box.paid) return void (await hold(env, rows, 'Meta charges for these, so they were not sent. Send them by hand for free, or allow it under Connections.', 15 * 60e3));
   const by = await contents(env, rows);
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i], x = by.get(r.run_id)!;

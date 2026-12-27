@@ -96,6 +96,7 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', 'opt-outs', 'campaigns.send', camp.optOut],
   ['PUT', 'connections/mail', 'owner', camp.connectMail],
   ['PUT', 'connections/whatsapp', 'owner', camp.connectWhatsapp],
+  ['POST', 'connections/whatsapp/paid', 'owner', camp.allowPaid],
   ['POST', `connections/${ID}/off`, 'owner', camp.disconnect],
   ['GET', 'owner-alerts', 'owner', own.show],
   ['PUT', 'owner-alerts', 'owner', own.saveOwners],
@@ -188,6 +189,6 @@ export default {
     // 8:00 brings the day's work. 14:00 only reminds people whose urgent work is still waiting.
     if (event.cron === '30 2 * * *') ctx.waitUntil(push.remind(env, false));
     if (event.cron === '30 8 * * *') ctx.waitUntil(push.remind(env, true));
-    if (event.cron === '* * * * *') { ctx.waitUntil(tick(env)); ctx.waitUntil(own.ownerTick(env, event.scheduledTime)); }
+    if (event.cron === '* * * * *') { ctx.waitUntil(tick(env)); if (new Date(event.scheduledTime).getUTCMinutes() % 5 === 0) ctx.waitUntil(own.ownerTick(env, event.scheduledTime)); }
   },
 } satisfies ExportedHandler<AppEnv>;

@@ -5,7 +5,9 @@ import { formatMoney } from './calc';
 export type Group = 'cheques' | 'pay' | 'collect' | 'orders' | 'stock' | 'other';
 /** now = straight away and in the list, list = only in the list, off = never. */
 export type How = 'now' | 'list' | 'off';
-export interface OwnerAlerts { on: boolean; people: { name: string; phone: string }[]; how: Record<Group, How>; times: string[]; /** When the day's work is sent. Empty = not at all. */ day: string; from: string; to: string }
+/** At least one of phone and email is there. */
+export interface Owner { name: string; phone: string; email: string }
+export interface OwnerAlerts { on: boolean; people: Owner[]; how: Record<Group, How>; times: string[]; /** When the day's work is sent. Empty = not at all. */ day: string; from: string; to: string }
 export const GROUPS: [Group, string, string][] = [
   ['cheques', 'Cheques to bank', 'Cheques from customers that are due, and any that were returned'],
   ['pay', 'Your own cheques', 'Cheques you gave to suppliers that are about to be cashed'],
@@ -15,8 +17,12 @@ export const GROUPS: [Group, string, string][] = [
   ['other', 'The system itself', 'A backup, campaign or connection that needs you'],
 ];
 export const noOwners: OwnerAlerts = { on: false, people: [], how: { cheques: 'now', pay: 'now', collect: 'now', orders: 'now', stock: 'now', other: 'now' }, times: ['08:00'], day: '19:00', from: '08:00', to: '20:00' };
-/** Meta's price for one delivered utility and marketing message in Sri Lanka, US$, from its list of 1 October 2026. */
-export const UTILITY_USD = 0.002, MARKETING_USD = 0.0732;
+/**
+ * Meta gives each business number 1,000 free answers a month. An answer is a message within 24 hours after the person wrote.
+ * The system stops well before that, so a month counted in another time zone can never tip it over.
+ */
+export const FREE_MONTH = 900, WINDOW = 24 * 36e5;
+export const windowOpen = (wrote: number | null | undefined, now: number) => !!wrote && wrote <= now + 6e4 && now - wrote < WINDOW - 10 * 6e4;
 
 export const groupOf = (a: Pick<Alert, 'kind'>): Group => (a.kind === 'cheque' ? 'cheques' : a.kind === 'cheque_out' ? 'pay' : a.kind === 'overdue' ? 'collect' : a.kind === 'stock' ? 'stock' : a.kind === 'check' || a.kind === 'bill' || a.kind === 'delivery' ? 'orders' : 'other');
 /** The same reminder always has the same key, however its wording counts the days. It is a new one when it turns urgent. */

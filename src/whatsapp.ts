@@ -2,6 +2,7 @@
 import { type AppEnv, all, one, sameText, hex, sha256, stmt } from './lib';
 import type { WaBox } from './vault';
 import { templateLang } from '../shared/campaign';
+import { charged, wrote } from './owners';
 
 const VERSION = 'v27.0';
 export class WaError extends Error { constructor(public code: number, public status: number, message: string) { super(message); } }
@@ -84,6 +85,7 @@ export async function hook(env: AppEnv, req: Request, url: URL, open: () => Prom
   const list: D1PreparedStatement[] = [];
   for (const v of (data.entry ?? []).flatMap((e: any) => e.changes ?? []).map((c: any) => c.value ?? {})) {
     for (const s of v.statuses ?? []) {
+      if (s.pricing?.billable === true || s.pricing?.type === 'regular') list.push(charged(env, String(s.id)));
       const before = { sent: "'sending'", delivered: "'sending','sent'", read: "'sending','sent','delivered'", failed: "'sending','sent'" }[s.status as string], code = s.errors?.[0]?.code;
       if (!before) continue;
       list.push(stmt(env, `UPDATE campaign_sends SET status = ?, error = ? WHERE provider_id = ? AND status IN (${before})`, s.status, s.status === 'failed' ? String(s.errors?.[0]?.error_data?.details ?? s.errors?.[0]?.title ?? 'Not delivered').slice(0, 300) : '', String(s.id)));
@@ -91,6 +93,7 @@ export async function hook(env: AppEnv, req: Request, url: URL, open: () => Prom
       if (code === 131050) list.push(stmt(env, `INSERT INTO opt_outs (address, how) SELECT address, 'person' FROM campaign_sends WHERE provider_id = ? ON CONFLICT DO NOTHING`, String(s.id)));
     }
     for (const m of v.messages ?? []) {
+      if (/^\d{9,15}$/.test(String(m.from))) list.push(wrote(env, String(m.from), Number(m.timestamp) * 1000 || Date.now()));
       const t = String(m.text?.body ?? m.button?.text ?? '').trim();
       if (/^(stop|unsubscribe|stop (all|offers|messages)|නවත්වන්න|நிறுத்து)[.!]*$/iu.test(t) && /^\d{9,15}$/.test(String(m.from))) list.push(stmt(env, `INSERT INTO opt_outs (address, how) VALUES (?,'person') ON CONFLICT DO NOTHING`, String(m.from)));
     }
