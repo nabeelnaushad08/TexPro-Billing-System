@@ -36,6 +36,8 @@ if (process.argv[4] === 'extra') {
   db.exec(`CREATE TABLE zz_files (id TEXT PRIMARY KEY, data BLOB, small BLOB, note TEXT); CREATE TABLE zz_wide (${Array.from({ length: 60 }, (_, i) => 'c' + i).join(', ')})`);
   const pic = q('INSERT INTO zz_files VALUES (?,?,?,?)'), wide = db.prepare(`INSERT INTO zz_wide VALUES (${'?,'.repeat(60).slice(0, -1)})`);
   [0, 1, 29_999, 30_000, 30_001, 250_000, 700_000].forEach((n, i) => pic('p' + i, Uint8Array.from({ length: n }, () => rnd(256)), Uint8Array.from({ length: Math.min(n, 40_000) }, () => rnd(256)), i % 2 ? null : "රූපය😀'".repeat(1 + i * 1200)));
+  // Campaign pictures (flyers), kept as base64 text: small, and as large as the server takes.
+  for (const n of [900, 90_000, 1_400_000]) q('INSERT INTO media (id, mime, data) VALUES (?,?,?)')('m' + n, 'image/jpeg', Buffer.from(Uint8Array.from({ length: (n / 4) * 3 }, () => rnd(256))).toString('base64'));
   for (let i = 0; i < 50; i++) wide.run(...Array.from({ length: 60 }, (_, k) => [null, i * k, i / 7, "o'k " + k, ''][k % 5]));
 }
 db.exec('COMMIT'); db.close(); console.log('seeded', N, 'orders,', Math.round(fs.statSync(path.join(d1, file)).size / 1e6), 'MB (before the log is folded in)');
