@@ -10,7 +10,7 @@ await ctx.addInitScript(() => {
   window.hear = (t) => { const e = window.ears.at(-1); if (!e) throw new Error('Not listening'); const r = [{ transcript: t }]; r.isFinal = true; e.onresult({ resultIndex: 0, results: [r] }); if (!e.continuous) { window.ears = window.ears.filter((x) => x !== e); e.onend(); } };
   Object.defineProperty(window, 'speechSynthesis', { value: { cancel() {}, getVoices: () => [], speak(u) { window.spoken.push(u.text); setTimeout(() => u.onend(), 30); } } });
 });
-const p = await ctx.newPage(); p.setDefaultTimeout(8000);
+const p = await ctx.newPage(); p.setDefaultTimeout(8000); p.on('dialog', (d) => d.accept());
 const errors = []; p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/40[0-9]|503/.test(m.text())) errors.push(m.text()); });
 const api = (method, path, data) => p.evaluate(async ([m, u, d]) => { const r = await fetch('/api/' + u, { method: m, headers: { 'Content-Type': 'application/json' }, body: d && JSON.stringify(d) }); const j = await r.json(); if (!r.ok) throw new Error(u + ': ' + JSON.stringify(j)); return j; }, [method, path, data]);
 const say = p.locator('.assistant .say'), says = async (re) => { try { await p.waitForFunction(([s]) => new RegExp(s, 'i').test(document.querySelector('.assistant .say')?.textContent ?? ''), [re.source]); } catch { throw new Error(`Wanted ${re}, got: ${await say.textContent()}`); } };
@@ -47,6 +47,15 @@ try {
   await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await hear('open bills'); await says(/not saved/); assert.equal(new URL(p.url()).pathname, '/orders/new');
   await p.getByRole('button', { name: 'Save order' }).click(); await p.waitForURL(/\/orders\/(?!new)/); await speak('check this order'); await says(/^Order .*Sample Shop/); ok('unsaved work stays, and "this order" is the one on the screen');
   await speak('check order 1'); await says(/^Order /); await speak('mark order 1 as delivered'); await says(/^Mark as delivered order/); await hear('yes'); await says(/not possible/); ok('the server still refuses a step that is not allowed');
+
+  // a bill is only opened, never saved by voice, and the shop's usual discounts come with it
+  const P = (await api('GET', 'bootstrap')).products.find((x) => x.id === 'senorita'); await api('PUT', 'products/senorita', { ...P, prices: [{ rg: 'white', cg: '40', price: 10000 }] });
+  await api('PUT', 'customers/v-three/discounts', { discount_bp: 1000, discount_show: 'full', discounts: { senorita: 500 } }); const bills = (await api('GET', 'invoices')).length;
+  await p.goto(base); await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await hear('new bill for Kamal Textiles'); await says(/new bill for Kamal Textiles/); assert.equal(new URL(p.url()).pathname, '/bills/new');
+  await p.getByRole('button', { name: 'Close', exact: true }).click(); await p.getByLabel('Choose or type an item').first().fill('senorita white 40'); await p.getByRole('button', { name: 'Senorita White 40', exact: true }).click(); await p.getByLabel('Quantity', { exact: true }).first().fill('1');
+  assert.equal(await p.getByLabel('Discount percent for Senorita White 40', { exact: true }).inputValue(), '5'); assert.match(await p.locator('.totals .big').innerText(), /1,140/);
+  assert.equal((await api('GET', 'invoices')).length, bills); ok('a new bill opens with the usual discount of the shop, and nothing is saved by voice');
+  await p.goto(base); await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await p.waitForFunction(() => window.ears.length > 0);
 
   // sentences the quick rules do not know go to the server's AI (answered here by a stand-in)
   await p.route('**/api/assistant', (r) => r.fulfill({ json: { action: 'add_expense', amount: 2500, text: 'petrol' } }));

@@ -1,6 +1,6 @@
 // Settings, products (order sheets), prices, customers and suppliers.
 import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, flag, id, int, need, one, oneOf, optId, save, stmt, str } from './lib';
-import type { CompanyPart, Layout, Product } from '../shared/types';
+import type { CompanyPart, Detail, Layout, OwnPrice, Product } from '../shared/types';
 import type { Perm } from '../shared/access';
 import { customerLedgers, customerSums, supplierLedgers } from './ledger';
 import { companyOf, formatMoney, formatPercent, today } from '../shared/calc';
@@ -20,7 +20,7 @@ export async function products(env: AppEnv): Promise<Product[]> {
 }
 
 /** What a customer owes and the terms they get. People without customers.money neither see nor change these. */
-const TERMS = { discount_bp: 0, discount_show: 'full', bill_type: null, credit_days: 0, credit_limit_cents: 0 };
+const TERMS = { discount_bp: 0, discounts: '{}', discount_show: 'full', bill_type: null, credit_days: 0, credit_limit_cents: 0 };
 
 export async function bootstrap(c: Ctx) {
   const [settings, billTypes, counters, prods, customers, suppliers] = await Promise.all([
@@ -36,6 +36,7 @@ export async function bootstrap(c: Ctx) {
   if (!can(c, 'prices.view')) for (const p of prods) p.prices = [];
   if (!can(c, 'costs.view')) for (const p of prods) { p.buy_discount_bp = 0; for (const x of p.prices) x.cost = x.list = null; }
   if (!can(c, 'customers.money')) for (const x of customers) Object.assign(x, { opening_cents: 0 }, can(c, 'bills.edit') ? {} : TERMS);
+  for (const x of customers) { x.discounts = JSON.parse(x.discounts); x.details = JSON.parse(x.details); }
   if (!can(c, 'suppliers.money')) for (const x of suppliers) x.opening_cents = 0;
   return { user: c.user, ...s, billTypes, counters, products: prods, customers, suppliers };
 }
@@ -158,15 +159,41 @@ function withPlace(old: any, now: any, parts: typeof PARTS): [any, any, typeof P
 const partyAudit = (c: Ctx, what: string, old: any, now: any, ref: string, parts = PARTS) =>
   audit(c, `${old ? 'Changed' : 'Added'} ${what}`, old ? [now.name, changes(...withPlace(old, now, parts))].filter(Boolean).join(': ').slice(0, 1000) : String(now.name), ref);
 
+const discountRow = (b: any): [bp: number, show: string] => [int(b.discount_bp, 'Discount', 0, 10000), oneOf(b.discount_show, ['full', 'amount', 'hidden'] as const, 'Discount display')];
+const checkDetails = (v: unknown): Detail[] => {
+  const list = arr(v, 'Other details', 40).map((x) => ({ label: str(x?.label, 'The name of a detail', 60), value: str(x?.value, 'Detail', 500) })).filter((x) => x.value);
+  if (list.some((x) => !x.label)) throw new HttpError(400, 'Give every detail a name');
+  if (new Set(list.map((x) => x.label.toLowerCase())).size !== list.length) throw new HttpError(400, 'Two details have the same name');
+  return list;
+};
+const detailText = (json: string) => (JSON.parse(json) as Detail[]).map((x) => `${x.label}: ${x.value}`).join(', ');
+
 export async function saveCustomer(c: Ctx) {
   const b = { ...c.body } as Record<string, unknown>, cid = id(c.params[0]), old = await one(c.env, 'SELECT * FROM customers WHERE id = ?', cid);
-  if (!can(c, 'customers.money')) for (const [k, none] of Object.entries({ ...TERMS, opening_cents: 0 })) b[k] = old ? old[k] : none;
+  if (!can(c, 'customers.money')) for (const [k, none] of Object.entries({ ...TERMS, opening_cents: 0 }).filter(([k]) => k !== 'discounts')) b[k] = old ? old[k] : none;
   const extra = placeCols(b);
+  // A page opened before these existed does not send them, and then they stay as they are.
+  if (b.details !== undefined) { b.details = JSON.stringify(checkDetails(b.details)); extra.cols.push('details'); extra.vals.push(b.details); } else b.details = old?.details ?? '[]';
   await save(c.env, [
     stmt(c.env, upsert('customers', [...PARTY, ...extra.cols, 'town', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']), cid, ...party(b), ...extra.vals,
-      str(b.town, 'Town', 80), int(b.discount_bp, 'Discount', 0, 10000), oneOf(b.discount_show, ['full', 'amount', 'hidden'] as const, 'Discount display'),
+      str(b.town, 'Town', 80), ...discountRow(b),
       optId(b.bill_type, 'Bill type'), int(b.credit_days, 'Credit days', 0, 3650), int(b.credit_limit_cents, 'Credit limit')),
-    partyAudit(c, 'customer', old, b, cid, { ...PARTS, town: ['Town'], discount_bp: ['Discount', (v) => formatPercent(v) + '%'], credit_days: ['Days to pay'], credit_limit_cents: ['Credit limit', formatMoney] }),
+    partyAudit(c, 'customer', old, b, cid, { ...PARTS, town: ['Town'], discount_bp: ['Discount', (v) => formatPercent(v) + '%'], credit_days: ['Days to pay'], credit_limit_cents: ['Credit limit', formatMoney], details: ['Other details', (v) => detailText(v) || 'nothing'] }),
+  ]);
+  return { ok: true };
+}
+/** The usual discount, and the products that have one of their own. Bills already made keep the discount they were made with. */
+export async function saveCustomerDiscounts(c: Ctx) {
+  const cid = id(c.params[0]), b = c.body, old = await one(c.env, 'SELECT * FROM customers WHERE id = ?', cid), names = new Map((await all(c.env, 'SELECT id, name FROM products')).map((p) => [p.id, p.name]));
+  if (!old) throw new HttpError(404, 'Customer not found');
+  if (!b.discounts || typeof b.discounts !== 'object' || Array.isArray(b.discounts)) throw new HttpError(400, 'Discounts are not valid');
+  const own = Object.fromEntries(Object.entries(b.discounts).map(([p, v]) => { if (!names.has(p)) throw new HttpError(400, 'Product is not valid'); return [p, int(v, 'Discount', 0, 10000)]; }));
+  const [bp, show] = discountRow(b), text = (json: string) => Object.entries(JSON.parse(json) as Record<string, number>).map(([p, v]) => `${names.get(p) ?? p} ${v ? formatPercent(v) + '%' : 'none'}`).sort().join(', ') || 'none';
+  const said = changes({ ...old, discounts: text(old.discounts) }, { discount_bp: bp, discount_show: show, discounts: text(JSON.stringify(own)) },
+    { discount_bp: ['Discount', (v) => formatPercent(v) + '%'], discounts: ['Products with their own discount'], discount_show: ['On the printed bill', (v) => ({ full: '% and amount', amount: 'amount only', hidden: 'not shown' })[v as 'full']] });
+  if (said) await save(c.env, [
+    stmt(c.env, 'UPDATE customers SET discount_bp = ?, discount_show = ?, discounts = ? WHERE id = ?', bp, show, JSON.stringify(own), cid),
+    audit(c, 'Changed discounts', `${old.name}: ${said}`.slice(0, 1000), cid),
   ]);
   return { ok: true };
 }
@@ -178,17 +205,17 @@ export async function saveSupplier(c: Ctx) {
   return { ok: true };
 }
 export async function saveCustomerPrices(c: Ctx) {
-  const cid = id(c.params[0]);
-  const list = arr(c.body.prices, 'Prices', 4000).map((p) => ({ p: id(p.product_id), rg: id(p.rg), cg: id(p.cg), v: int(p.price, 'Price') }));
+  const cid = id(c.params[0]), had = await customerPrices(c);
+  const list = arr(c.body.prices, 'Prices', 4000).map((p) => ({ p: id(p.product_id), rg: id(p.rg), cg: id(p.cg), v: int(p.price, 'Price'), plus: flag(p.plus_discount ?? had.find((x) => x.product_id === p.product_id && x.rg === p.rg && x.cg === p.cg)?.plus_discount) }));
   await save(c.env, [
     stmt(c.env, 'DELETE FROM customer_prices WHERE customer_id = ?', cid),
-    stmt(c.env, `INSERT INTO customer_prices SELECT ?1, json_extract(value,'$.p'), json_extract(value,'$.rg'), json_extract(value,'$.cg'), json_extract(value,'$.v') FROM json_each(?2)`, cid, JSON.stringify(list)),
+    stmt(c.env, `INSERT INTO customer_prices (customer_id, product_id, row_group, col_group, price_cents, plus_discount) SELECT ?1, json_extract(value,'$.p'), json_extract(value,'$.rg'), json_extract(value,'$.cg'), json_extract(value,'$.v'), json_extract(value,'$.plus') FROM json_each(?2)`, cid, JSON.stringify(list)),
     audit(c, 'Changed special prices', `${list.length} prices`, cid),
   ]);
   return { ok: true };
 }
 export const customerPrices = (c: Ctx) =>
-  all(c.env, 'SELECT product_id, row_group rg, col_group cg, price_cents price FROM customer_prices WHERE customer_id = ?', id(c.params[0]));
+  all<OwnPrice>(c.env, 'SELECT product_id, row_group rg, col_group cg, price_cents price, plus_discount FROM customer_prices WHERE customer_id = ?', id(c.params[0]));
 
 export async function customerBalances(c: Ctx) {
   return (await customerSums(c.env, today())).map(({ name, late, ...x }) => x);
