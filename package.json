@@ -21,7 +21,8 @@
     "test:stock": "npm run build && node test/run.mjs stock",
     "test:stock-ui": "npm run build && node test/run.mjs stock-ui",
     "test:roles": "npm run build && node test/run.mjs roles",
-    "test:campaigns": "npm run build && node test/run.mjs campaigns && node test/run.mjs campaigns-ui"
+    "test:campaigns": "npm run build && node test/run.mjs campaigns && node test/run.mjs campaigns-ui",
+    "test:pictures": "npm run build && node test/run.mjs pictures"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.23",

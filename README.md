@@ -29,6 +29,7 @@ Rules worth keeping:
 - A line written straight on a bill says its sizes in `invoice_lines.boxes`. Without them the line is listed on the Stock page until someone chooses them or counts again.
 - Every box in every count is kept in `stock_counts`, also when nothing was different. A count is refused if stock moved while counting.
 - Goods returned are in `return_items`, with the cost of the original bill when it is known. Damaged goods do not go back into stock.
+- Product pictures are shrunk on the device, kept in `product_pictures`, and shown on the screens only. Never add them to `web/docs.ts` or `web/print.ts`.
 - A delivery person gets only the deliveries given to them. What they collect becomes a payment once the office has it in hand, never before.
 - Balances are worked out from the bills and payments each time, not stored.
 - Campaign messages are marked as sending before they go. One that may already have gone is reported, never sent again.
@@ -61,6 +62,7 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
     npm run test:ui                   the real screens, in the installed Chrome
     npm run test:roles                one login of each kind, and what each may open
     npm run test:campaigns            campaigns, with pretend mail and WhatsApp services
+    npm run test:pictures             pictures of products, from a phone photo to the order sheet
     npm run deploy                    checks, builds, updates the live database and goes live
 
 Pushing to GitHub does not deploy. The first owner sign-in needs the `SETUP_CODE` secret (`npx wrangler secret put SETUP_CODE`), which stops working once an owner exists.

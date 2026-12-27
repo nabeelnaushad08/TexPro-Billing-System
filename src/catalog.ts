@@ -4,6 +4,7 @@ import type { CompanyPart, Layout, Product } from '../shared/types';
 import type { Perm } from '../shared/access';
 import { customerLedgers, supplierLedgers } from './ledger';
 import { companyOf, formatMoney, formatPercent, today } from '../shared/calc';
+import { SEES_PRODUCTS } from './pictures';
 import { withCost } from './profit';
 import { point } from './deliveries';
 import { round } from '../shared/place';
@@ -26,7 +27,7 @@ export async function bootstrap(c: Ctx) {
     all(c.env, `SELECT key, value FROM settings WHERE key IN ('company','units','prefs','maps')`),
     all(c.env, 'SELECT * FROM bill_types ORDER BY sort, key'),
     all(c.env, 'SELECT * FROM counters'),
-    can(c, 'orders.view', 'bills.view', 'stock.view', 'buying.view', 'prices.view') ? products(c.env) : [],
+    can(c, ...SEES_PRODUCTS) ? products(c.env) : [],
     can(c, 'customers.view') ? all(c.env, 'SELECT * FROM customers ORDER BY name COLLATE NOCASE') : [],
     can(c, 'suppliers.view') ? all(c.env, 'SELECT * FROM suppliers ORDER BY name COLLATE NOCASE') : [],
   ]);

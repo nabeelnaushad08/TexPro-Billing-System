@@ -6,6 +6,7 @@ import * as ord from './orders';
 import * as inv from './invoices';
 import * as mon from './money';
 import * as stk from './stock';
+import * as pic from './pictures';
 import * as profit from './profit';
 import * as push from './push';
 import * as camp from './campaigns';
@@ -27,6 +28,9 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', 'users', 'owner', auth.listUsers],
   ['PUT', `users/${ID}`, 'owner', auth.saveUser],
   ['PUT', `products/${ID}`, 'products.edit', cat.saveProduct],
+  ['PUT', `products/${ID}/picture`, 'products.edit', pic.savePicture],
+  ['POST', `products/${ID}/picture/remove`, 'products.edit', pic.removePicture],
+  ['GET', `pictures/${ID}/(small|large)/${ID}`, pic.SEES_PRODUCTS, pic.getPicture],
   ['GET', 'customers/balances', 'customers.money', cat.customerBalances],
   ['GET', `customers/${ID}`, 'customers.view', cat.customerDetail],
   ['PUT', `customers/${ID}`, 'customers.edit', cat.saveCustomer],
@@ -155,7 +159,8 @@ export default {
       res = Response.json({ error: known ? e.message : 'Something went wrong on the server. Nothing was changed. Please try again.' }, { status: known ? e.status : 500 });
     }
     res = new Response(res.body, res);
-    res.headers.set('cache-control', 'no-store');
+    // Only a product picture says for itself that the device may keep it.
+    if (!res.ok || !res.headers.has('cache-control')) res.headers.set('cache-control', 'no-store');
     res.headers.set('x-content-type-options', 'nosniff');
     return res;
   },
