@@ -1,4 +1,4 @@
-import { type AppEnv, all } from './lib';
+import { type AppEnv, all, stmt } from './lib';
 import { type LedgerBill, settle } from '../shared/calc';
 
 type Ledger = ReturnType<typeof settle> & { bills: LedgerBill[] };
@@ -38,7 +38,7 @@ export async function supplierLedgers(env: AppEnv, only?: string) {
  * One command does all of it, so nothing can be saved halfway through.
  */
 const FILL = `INSERT OR REPLACE INTO customer_sums (customer_id, balance, pending, billed, last, dues)
-  WITH dirty AS MATERIALIZED (SELECT id, opening_cents opening FROM customers c WHERE NOT EXISTS (SELECT 1 FROM customer_sums s WHERE s.customer_id = c.id)),
+  WITH dirty AS MATERIALIZED (SELECT id, opening_cents opening FROM customers WHERE id IN (SELECT value FROM json_each(?))),
   pay AS MATERIALIZED (SELECT customer_id party, invoice_id, amount_cents amount, ${PENDING} FROM payments WHERE customer_id IN (SELECT id FROM dirty) AND direction = 'in' AND ${LIVE}),
   bill AS MATERIALIZED (SELECT i.id, i.customer_id party, i.date, i.due_date, i.total_cents total, i.total_cents - min(i.total_cents, coalesce(n.amount, 0)) rest
     FROM invoices i LEFT JOIN (SELECT invoice_id, party, sum(amount) amount FROM pay WHERE invoice_id IS NOT NULL GROUP BY invoice_id, party) n
@@ -57,10 +57,11 @@ export interface Sum { id: string; name: string; balance: number; pending: numbe
 
 /** What every customer owes, from the stored totals. Those that changed since are worked out first. */
 export async function customerSums(env: AppEnv, now: string): Promise<Sum[]> {
-  let rows = await all(env, READ);
+  const rows = await all(env, READ), gone = JSON.stringify(rows.filter((r) => r.dues === null).map((r) => r.id));
   // Together in one transaction, so a save by someone else comes before both or after both.
-  if (rows.some((r) => r.dues === null)) rows = (await env.DB.batch<any>([env.DB.prepare(FILL), env.DB.prepare(READ)]))[1].results;
-  return rows.map((r) => {
+  const again = gone === '[]' ? [] : (await env.DB.batch<any>([stmt(env, FILL, gone), stmt(env, `${READ} WHERE c.id IN (SELECT value FROM json_each(?))`, gone)]))[1].results;
+  const fresh = new Map(again.map((r) => [r.id, r]));
+  return rows.map((r) => fresh.get(r.id) ?? r).filter((r) => r.dues !== null).map((r) => {
     const dues = JSON.parse(r.dues) as Sum['dues'], late = dues.filter(([, d]) => d && d < now);
     return { ...r, dues, overdue: late.reduce((a, d) => a + d[2], 0), late: late.length };
   });

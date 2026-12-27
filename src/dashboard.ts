@@ -48,7 +48,7 @@ async function shared(env: AppEnv) {
       all(env, `SELECT a.id, a.at, a.user_id, a.user_name, a.action, a.ref_id, coalesce(o.number, i.number, p.number, d.number) number, o.kind, p.direction, coalesce(c.name, s.name, pr.name, d.place) party, d.kind trip, d.order_id FROM audit a
         LEFT JOIN orders o ON o.id = a.ref_id LEFT JOIN invoices i ON i.id = a.ref_id LEFT JOIN payments p ON p.id = a.ref_id LEFT JOIN products pr ON pr.id = a.ref_id LEFT JOIN deliveries d ON d.id = a.ref_id
         LEFT JOIN customers c ON c.id = coalesce(o.customer_id, i.customer_id, p.customer_id) LEFT JOIN suppliers s ON s.id = coalesce(o.supplier_id, p.supplier_id)
-        WHERE a.id > (SELECT max(id) - 600 FROM audit) AND a.at >= ? AND a.action IN (${marks(NEWS)}) ORDER BY a.id DESC LIMIT 200`, `${addDays(now, -3)}T18:30:00.000Z`, ...Object.keys(NEWS)),
+        WHERE a.id > (SELECT max(id) - 300 FROM audit) AND a.at >= ? AND a.action IN (${marks(NEWS)}) ORDER BY a.id DESC LIMIT 200`, `${addDays(now, -3)}T18:30:00.000Z`, ...Object.keys(NEWS)),
       all(env, `SELECT status, count(*) n FROM orders WHERE kind = 'customer' AND status IN ('open','checked','billed') GROUP BY status`),
       sales(now, now), got(now, now),
       one(env, `SELECT count(*) n, coalesce(sum(amount_cents),0) cents FROM payments WHERE void = 0 AND direction = 'in' AND method = 'cheque' AND cheque_status = 'in_hand'`),

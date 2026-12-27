@@ -282,16 +282,18 @@ export async function search(c: Ctx) {
   const from = (table: string, col: string, every: boolean) => (every ? table : `(SELECT * FROM ${table} WHERE rowid IN (SELECT rowid FROM (SELECT rowid FROM ${table} ORDER BY rowid DESC LIMIT 200)
     UNION SELECT rowid FROM (SELECT rowid FROM ${table} WHERE ${col} >= ?2 AND ${col} < ?2 || char(65535) LIMIT 50)
     UNION SELECT rowid FROM ${table} WHERE ${col} IN (SELECT prefix || printf('%04d', ?3) FROM bill_types UNION SELECT prefix || printf('%04d', ?3) FROM counters)))`);
-  const look = (every: boolean) => all(c.env, `
+  const look = (every: boolean, names = false) => all(c.env, `
     SELECT * FROM (SELECT 'customer' kind, id, name title, town || CASE WHEN phone <> '' THEN '  ' || phone ELSE '' END detail FROM customers WHERE name LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\' OR town LIKE ?1 ESCAPE '\\' LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT 'bill', i.id, i.number, c.name || CASE WHEN i.void THEN '  cancelled' ELSE '' END || CASE WHEN i.number NOT LIKE ?1 ESCAPE '\\' THEN '  had this number before' ELSE '' END FROM (
+    ${names ? '' : `UNION ALL SELECT * FROM (SELECT 'bill', i.id, i.number, c.name || CASE WHEN i.void THEN '  cancelled' ELSE '' END || CASE WHEN i.number NOT LIKE ?1 ESCAPE '\\' THEN '  had this number before' ELSE '' END FROM (
         SELECT id, number, customer_id, void, date FROM ${from('invoices', 'number', every)} WHERE number LIKE ?1 ESCAPE '\\'
         UNION SELECT id, number, customer_id, void, date FROM invoices WHERE id IN (SELECT invoice_id FROM invoice_versions WHERE number LIKE ?1 ESCAPE '\\')) i JOIN customers c ON c.id = i.customer_id ORDER BY i.date DESC LIMIT 6)
     UNION ALL SELECT * FROM (SELECT CASE WHEN o.kind = 'supplier' THEN 'buying' ELSE 'order' END, o.id, o.number, coalesce(c.name, s.name) FROM ${from('orders', 'number', every)} o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.number LIKE ?1 ESCAPE '\\' ORDER BY o.date DESC LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT CASE WHEN p.direction = 'in' THEN 'cheque' ELSE 'cheque_out' END, p.id, 'Cheque ' || p.cheque_no, coalesce(c.name, s.name) FROM ${from('payments', 'cheque_no', every)} p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.cheque_no LIKE ?1 ESCAPE '\\' AND p.void = 0 LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT 'supplier', id, name, phone FROM suppliers WHERE name LIKE ?1 ESCAPE '\\' LIMIT 4)`, like, ...(every ? [] : [up, n]));
-  let rows = await look(false);
-  if (!rows.length && q.length >= 3) rows = await look(true);
+    UNION ALL SELECT * FROM (SELECT CASE WHEN p.direction = 'in' THEN 'cheque' ELSE 'cheque_out' END, p.id, 'Cheque ' || p.cheque_no, coalesce(c.name, s.name) FROM ${from('payments', 'cheque_no', every)} p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.cheque_no LIKE ?1 ESCAPE '\\' AND p.void = 0 LIMIT 6)`}
+    UNION ALL SELECT * FROM (SELECT 'supplier', id, name, phone FROM suppliers WHERE name LIKE ?1 ESCAPE '\\' LIMIT 4)`, like, ...(every || names ? [] : [up, n]));
+  // Bills, orders and cheques all have a digit in their number, so words without one are looked up among the names first.
+  let rows = /\d/.test(q) ? [] : await look(false, true);
+  if (!rows.length) rows = await look(false);
+  if (!rows.length && q.length >= 3 && /\d/.test(q)) rows = await look(true);
   const see: Record<string, Perm> = { customer: 'customers.view', bill: 'bills.view', order: 'orders.view', buying: 'buying.view', cheque: 'payments.view', cheque_out: 'suppliers.money', supplier: 'suppliers.view' };
   return rows.filter((r) => can(c, see[r.kind]));
 }

@@ -11,7 +11,8 @@ import { A, Loading, nav, unsaved, useList, useLoad, useRoute, useStore, useUnsa
 import { blankCustomer, Check, CustomerPick, Do, F, Icon, Modal, OrderBadge, Seg, Text } from '../ui';
 
 export function OrderList({ kind }: { kind: 'customer' | 'supplier' }) {
-  const { q } = useRoute(), [find, setFind] = useState(''), [show, setShow] = useState(q.get('show') ?? 'active'), { can } = useStore(), l = useList('orders?kind=' + kind, find.trim().length > 1 || show === 'cancelled', 100);
+  const { q } = useRoute(), [find, setFind] = useState(''), [show, setShow] = useState(q.get('show') ?? 'active'), { can } = useStore(), unfinished = ['active', 'open', 'checked', 'billed', 'sent'].includes(show),
+    l = useList(`orders?kind=${kind}${unfinished ? '&open=1' : ''}`, find.trim().length > 1 || show === 'cancelled', unfinished ? Infinity : 100);
   const base = kind === 'customer' ? '/orders' : '/buying', now = today(), buy = kind === 'supplier';
   const active = buy ? ['open', 'sent'] : ['open', 'checked', 'billed'];
   const rows = (l.data ?? []).filter((o) => (show === 'all' || (show === 'active' ? active.includes(o.status) : o.status === show)) && `${o.number} ${o.party_name} ${o.town}`.toLowerCase().includes(find.toLowerCase()));

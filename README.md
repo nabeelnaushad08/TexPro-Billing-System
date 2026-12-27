@@ -67,6 +67,7 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
     npm run test:ui                   the real screens, in the installed Chrome
     npm run test:voice                the voice assistant, with a pretend microphone
     npm run test:speed                how long each list takes with 8,000 orders
+    npm run test:usage                rows read and written on a busy day, against Cloudflare's free limits
     npm run test:customers            usual discounts and customer details
     npm run test:roles                one login of each kind, and what each may open
     npm run test:campaigns            campaigns, with pretend mail and WhatsApp services
