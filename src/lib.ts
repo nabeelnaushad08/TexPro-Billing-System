@@ -1,5 +1,6 @@
 import type { User } from '../shared/types';
 import { isDate } from '../shared/calc';
+import type { Perm } from '../shared/access';
 
 export type AppEnv = Env & { SETUP_CODE?: string };
 export class HttpError extends Error {
@@ -43,10 +44,16 @@ export function id(v: unknown, name = 'Record'): string {
 export const optId = (v: unknown, name?: string) => (v ? id(v, name) : null);
 
 export function audit(c: Ctx, action: string, detail: string, ref: string | null = null) {
-  return stmt(c.env, 'INSERT INTO audit (user_name, action, detail, ref_id) VALUES (?,?,?,?)', c.user.name, action, detail, ref);
+  return stmt(c.env, 'INSERT INTO audit (user_name, user_id, action, detail, ref_id) VALUES (?,?,?,?,?)', c.user.name, c.user.id, action, detail, ref);
 }
 export function ownerOnly(c: Ctx) {
   if (c.user.role !== 'owner') throw new HttpError(403, 'Only the owner can do this');
+}
+/** Has at least one of these permissions. Owners have them all. */
+export const can = (c: { user: User }, ...any: Perm[]) => any.some((p) => c.user.perms.includes(p));
+/** Stops the request unless the person has at least one of these permissions. */
+export function need(c: Ctx, ...any: Perm[]) {
+  if (!can(c, ...any)) throw new HttpError(403, 'You are not allowed to do this. Ask the owner if you need it.');
 }
 
 /** Runs the statements as one unit: either everything is saved or nothing is. */

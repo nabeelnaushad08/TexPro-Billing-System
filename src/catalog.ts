@@ -1,35 +1,42 @@
 // Settings, products (order sheets), prices, customers and suppliers.
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, flag, id, int, one, oneOf, optId, ownerOnly, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, flag, id, int, need, one, oneOf, optId, save, stmt, str } from './lib';
 import type { Layout, Product } from '../shared/types';
+import type { Perm } from '../shared/access';
 import { customerLedgers, supplierLedgers } from './ledger';
 import { today } from '../shared/calc';
+import { withCost } from './profit';
 
 export async function products(env: AppEnv): Promise<Product[]> {
   const [ps, prices] = await Promise.all([
     all(env, 'SELECT * FROM products ORDER BY active DESC, sort, name'),
-    all(env, 'SELECT product_id, row_group rg, col_group cg, price_cents price, cost_cents cost FROM prices'),
+    all(env, 'SELECT product_id, row_group rg, col_group cg, price_cents price, list_cents list, cost_cents cost FROM prices'),
   ]);
   const by = new Map<string, any[]>();
   for (const { product_id, ...p } of prices) (by.get(product_id) ?? by.set(product_id, []).get(product_id)!).push(p);
   return ps.map((p) => ({ ...p, layout: JSON.parse(p.layout), prices: by.get(p.id) ?? [] }));
 }
 
+/** What a customer owes and the terms they get. People without customers.money neither see nor change these. */
+const TERMS = { discount_bp: 0, discount_show: 'full', bill_type: null, credit_days: 0, credit_limit_cents: 0 };
+
 export async function bootstrap(c: Ctx) {
   const [settings, billTypes, counters, prods, customers, suppliers] = await Promise.all([
     all(c.env, `SELECT key, value FROM settings WHERE key IN ('company','units','prefs')`),
     all(c.env, 'SELECT * FROM bill_types ORDER BY sort, key'),
     all(c.env, 'SELECT * FROM counters'),
-    products(c.env),
-    all(c.env, 'SELECT * FROM customers ORDER BY name COLLATE NOCASE'),
-    all(c.env, 'SELECT * FROM suppliers ORDER BY name COLLATE NOCASE'),
+    can(c, 'orders.view', 'bills.view', 'stock.view', 'buying.view', 'prices.view') ? products(c.env) : [],
+    can(c, 'customers.view') ? all(c.env, 'SELECT * FROM customers ORDER BY name COLLATE NOCASE') : [],
+    can(c, 'suppliers.view') ? all(c.env, 'SELECT * FROM suppliers ORDER BY name COLLATE NOCASE') : [],
   ]);
   const s = Object.fromEntries(settings.map((x) => [x.key, JSON.parse(x.value)]));
-  if (c.user.role !== 'owner') for (const p of prods) for (const x of p.prices) x.cost = null;
+  if (!can(c, 'prices.view')) for (const p of prods) p.prices = [];
+  if (!can(c, 'costs.view')) for (const p of prods) { p.buy_discount_bp = 0; for (const x of p.prices) x.cost = x.list = null; }
+  if (!can(c, 'customers.money')) for (const x of customers) Object.assign(x, { opening_cents: 0 }, can(c, 'bills.edit') ? {} : TERMS);
+  if (!can(c, 'suppliers.money')) for (const x of suppliers) x.opening_cents = 0;
   return { user: c.user, ...s, billTypes, counters, products: prods, customers, suppliers };
 }
 
 export async function saveSettings(c: Ctx) {
-  ownerOnly(c);
   const b = c.body as any, list = [];
   const put = (k: string, v: unknown) => list.push(stmt(c.env, 'INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v)));
   if (b.company) {
@@ -85,19 +92,26 @@ export function checkLayout(v: any): Layout {
 const optMoney = (v: unknown, name: string) => (v === null || v === undefined ? null : int(v, name));
 
 export async function saveProduct(c: Ctx) {
-  ownerOnly(c);
   const b = c.body, pid = id(c.params[0]), layout = checkLayout(b.layout), name = str(b.name, 'Name', 80, true);
-  const prices = arr(b.prices, 'Prices', 4000).map((p) => ({ rg: id(p.rg), cg: id(p.cg), price: optMoney(p.price, 'Price'), cost: optMoney(p.cost, 'Cost') }))
-    .filter((p) => (p.price !== null || p.cost !== null) && layout.rowGroups.some((g) => g.id === p.rg) && layout.colGroups.some((g) => g.id === p.cg));
+  // Someone who is not shown the costs cannot change them: what is already there stays.
+  const hidden = !can(c, 'costs.view'), known = hidden ? await all(c.env, 'SELECT row_group rg, col_group cg, list_cents list FROM prices WHERE product_id = ? AND list_cents IS NOT NULL', pid) : [];
+  const buyDiscount = hidden ? (await one(c.env, 'SELECT buy_discount_bp n FROM products WHERE id = ?', pid))?.n ?? 0 : int(b.buy_discount_bp ?? 0, 'Supplier discount', 0, 10000);
+  const sent: any[] = arr(b.prices, 'Prices', 4000);
+  if (hidden) sent.push(...known.filter((o) => !sent.some((x) => x.rg === o.rg && x.cg === o.cg)).map((o) => ({ ...o, price: null })));
+  const listOf = (p: any) => (hidden ? known.find((o) => o.rg === p.rg && o.cg === p.cg)?.list ?? null : p.list === undefined ? p.cost : p.list);
+  const prices = withCost(sent.map((p) => ({ rg: id(p.rg), cg: id(p.cg), price: optMoney(p.price, 'Price'), list: optMoney(listOf(p), 'Buying price') })), buyDiscount)
+    .filter((p) => (p.price !== null || p.list !== null) && layout.rowGroups.some((g) => g.id === p.rg) && layout.colGroups.some((g) => g.id === p.cg));
+  const before = new Map((await all(c.env, 'SELECT row_group rg, col_group cg, cost_cents cost FROM prices WHERE product_id = ?', pid)).map((x) => [`${x.rg}|${x.cg}`, x.cost]));
+  const moved = prices.filter((p) => (before.get(`${p.rg}|${p.cg}`) ?? null) !== p.cost).length;
   await save(c.env, [
-    stmt(c.env, `INSERT INTO products (id, name, category, supplier_id, unit_key, layout, discountable, low_pcs, sort, active) VALUES (?,?,?,?,?,?,?,?,?,?)
+    stmt(c.env, `INSERT INTO products (id, name, category, supplier_id, unit_key, layout, discountable, low_pcs, sort, active, buy_discount_bp) VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT (id) DO UPDATE SET name = excluded.name, category = excluded.category, supplier_id = excluded.supplier_id, unit_key = excluded.unit_key,
-      layout = excluded.layout, discountable = excluded.discountable, low_pcs = excluded.low_pcs, sort = excluded.sort, active = excluded.active`,
+      layout = excluded.layout, discountable = excluded.discountable, low_pcs = excluded.low_pcs, sort = excluded.sort, active = excluded.active, buy_discount_bp = excluded.buy_discount_bp`,
       pid, name, str(b.category, 'Category', 60), optId(b.supplier_id, 'Supplier'), id(b.unit_key, 'Unit'), JSON.stringify(layout), flag(b.discountable),
-      int(b.low_pcs, 'Low stock level'), int(b.sort, 'Position'), flag(b.active)),
+      int(b.low_pcs, 'Low stock level'), int(b.sort, 'Position'), flag(b.active), buyDiscount),
     stmt(c.env, 'DELETE FROM prices WHERE product_id = ?', pid),
-    stmt(c.env, `INSERT INTO prices SELECT ?1, json_extract(value,'$.rg'), json_extract(value,'$.cg'), json_extract(value,'$.price'), json_extract(value,'$.cost') FROM json_each(?2)`, pid, JSON.stringify(prices)),
-    audit(c, 'Saved product', name, pid),
+    stmt(c.env, `INSERT INTO prices (product_id, row_group, col_group, price_cents, list_cents, cost_cents) SELECT ?1, json_extract(value,'$.rg'), json_extract(value,'$.cg'), json_extract(value,'$.price'), json_extract(value,'$.list'), json_extract(value,'$.cost') FROM json_each(?2)`, pid, JSON.stringify(prices)),
+    audit(c, 'Saved product', name + (moved ? `, ${moved} buying ${moved === 1 ? 'cost' : 'costs'} changed` : ''), pid),
   ]);
   return { ok: true };
 }
@@ -111,7 +125,11 @@ const upsert = (table: string, cols: string[]) =>
   `INSERT INTO ${table} (id, ${cols.join(', ')}) VALUES (?${',?'.repeat(cols.length)}) ON CONFLICT (id) DO UPDATE SET ${cols.map((x) => `${x} = excluded.${x}`).join(', ')}`;
 
 export async function saveCustomer(c: Ctx) {
-  const b = c.body, cid = id(c.params[0]);
+  const b = { ...c.body } as Record<string, unknown>, cid = id(c.params[0]);
+  if (!can(c, 'customers.money')) {
+    const old = await one(c.env, 'SELECT opening_cents, discount_bp, discount_show, bill_type, credit_days, credit_limit_cents FROM customers WHERE id = ?', cid);
+    Object.assign(b, old ?? { ...TERMS, opening_cents: 0 });
+  }
   await save(c.env, [
     stmt(c.env, upsert('customers', [...PARTY, 'town', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']), cid, ...party(b),
       str(b.town, 'Town', 80), int(b.discount_bp, 'Discount', 0, 10000), oneOf(b.discount_show, ['full', 'amount', 'hidden'] as const, 'Discount display'),
@@ -121,8 +139,9 @@ export async function saveCustomer(c: Ctx) {
   return { ok: true };
 }
 export async function saveSupplier(c: Ctx) {
-  const sid = id(c.params[0]);
-  await save(c.env, [stmt(c.env, upsert('suppliers', PARTY), sid, ...party(c.body)), audit(c, 'Saved supplier', String(c.body.name), sid)]);
+  const sid = id(c.params[0]), b = { ...c.body } as Record<string, unknown>;
+  if (!can(c, 'suppliers.money')) b.opening_cents = (await one(c.env, 'SELECT opening_cents FROM suppliers WHERE id = ?', sid))?.opening_cents ?? 0;
+  await save(c.env, [stmt(c.env, upsert('suppliers', PARTY), sid, ...party(b)), audit(c, 'Saved supplier', String(c.body.name), sid)]);
   return { ok: true };
 }
 export async function saveCustomerPrices(c: Ctx) {
@@ -163,9 +182,12 @@ export async function customerDetail(c: Ctx) {
     all(c.env, `SELECT p.name, sum(l.pcs) pcs, sum(l.net_cents) cents FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN products p ON p.id = l.product_id
       WHERE i.customer_id = ? AND i.void = 0 GROUP BY p.id ORDER BY cents DESC`, cid),
   ]);
+  // null means "you may not see this", which is different from an empty list.
   return {
-    balance: x.balance, pending: x.pending, billed: x.billed, received: x.received, openingLeft: x.openingLeft, orders, payments, prices, top,
-    invoices: invoices.map((i) => ({ ...i, paid_cents: x.paid.get(i.id) ?? 0 })),
+    ...(can(c, 'customers.money') ? { balance: x.balance, pending: x.pending, billed: x.billed, received: x.received, openingLeft: x.openingLeft } : { balance: null }),
+    orders: can(c, 'orders.view') ? orders : null, payments: can(c, 'payments.view') ? payments : null, prices: can(c, 'prices.view') ? prices : null,
+    top: can(c, 'bills.view') ? top : top.map((t) => ({ ...t, cents: null })),
+    invoices: can(c, 'bills.view') ? invoices.map((i) => ({ ...i, paid_cents: x.paid.get(i.id) ?? 0 })) : null,
   };
 }
 export async function supplierDetail(c: Ctx) {
@@ -177,16 +199,19 @@ export async function supplierDetail(c: Ctx) {
     all(c.env, 'SELECT * FROM supplier_bills WHERE supplier_id = ? ORDER BY date DESC', sid),
     all(c.env, 'SELECT * FROM payments WHERE supplier_id = ? ORDER BY date DESC, number DESC', sid),
   ]);
-  return { balance: x.balance, pending: x.pending, billed: x.billed, received: x.received, orders, bills, payments };
+  if (!can(c, 'suppliers.money')) return { balance: null, orders: can(c, 'buying.view') ? orders : null, bills: null, payments: null };
+  return { balance: x.balance, pending: x.pending, billed: x.billed, received: x.received, orders: can(c, 'buying.view') ? orders : null, bills, payments };
 }
 export async function activity(c: Ctx) {
   const ref = c.url.searchParams.get('ref');
-  if (ref) return all(c.env, 'SELECT * FROM audit WHERE ref_id = ? ORDER BY id DESC LIMIT 50', ref);
-  ownerOnly(c);
+  if (ref) {
+    if (!can(c, 'activity.view') && !(await one(c.env, 'SELECT 1 FROM invoices WHERE id = ?', ref))) need(c, 'activity.view');
+    return all(c.env, 'SELECT * FROM audit WHERE ref_id = ? ORDER BY id DESC LIMIT 50', ref);
+  }
+  need(c, 'activity.view');
   return all(c.env, 'SELECT * FROM audit ORDER BY id DESC LIMIT 200');
 }
 export async function backup(c: Ctx) {
-  ownerOnly(c);
   const tables = ['settings', 'counters', 'bill_types', 'suppliers', 'customers', 'products', 'prices', 'customer_prices', 'orders', 'order_sheets', 'order_cells',
     'invoices', 'invoice_lines', 'invoice_sheets', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'audit'];
   const res = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''}`)));
@@ -197,10 +222,12 @@ export async function search(c: Ctx) {
   const q = str(c.url.searchParams.get('q'), 'Search', 60);
   if (q.length < 2) return [];
   const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
-  return all(c.env, `
+  const rows = await all(c.env, `
     SELECT * FROM (SELECT 'customer' kind, id, name title, town || CASE WHEN phone <> '' THEN '  ' || phone ELSE '' END detail FROM customers WHERE name LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\' OR town LIKE ?1 ESCAPE '\\' LIMIT 6)
     UNION ALL SELECT * FROM (SELECT 'bill', i.id, i.number, c.name || CASE WHEN i.void THEN '  cancelled' ELSE '' END FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.number LIKE ?1 ESCAPE '\\' ORDER BY i.date DESC LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT 'order', o.id, o.number, coalesce(c.name, s.name) FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.number LIKE ?1 ESCAPE '\\' ORDER BY o.date DESC LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT 'cheque', p.id, 'Cheque ' || p.cheque_no, coalesce(c.name, s.name) FROM payments p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.cheque_no LIKE ?1 ESCAPE '\\' AND p.void = 0 LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT CASE WHEN o.kind = 'supplier' THEN 'buying' ELSE 'order' END, o.id, o.number, coalesce(c.name, s.name) FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.number LIKE ?1 ESCAPE '\\' ORDER BY o.date DESC LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT CASE WHEN p.direction = 'in' THEN 'cheque' ELSE 'cheque_out' END, p.id, 'Cheque ' || p.cheque_no, coalesce(c.name, s.name) FROM payments p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.cheque_no LIKE ?1 ESCAPE '\\' AND p.void = 0 LIMIT 6)
     UNION ALL SELECT * FROM (SELECT 'supplier', id, name, phone FROM suppliers WHERE name LIKE ?1 ESCAPE '\\' LIMIT 4)`, like);
+  const see: Record<string, Perm> = { customer: 'customers.view', bill: 'bills.view', order: 'orders.view', buying: 'buying.view', cheque: 'payments.view', cheque_out: 'suppliers.money', supplier: 'suppliers.view' };
+  return rows.filter((r) => can(c, see[r.kind]));
 }

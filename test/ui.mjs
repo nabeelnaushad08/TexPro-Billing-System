@@ -23,6 +23,8 @@ try {
   await go('/products/senorita');
   for (const [k, v] of [['White 30/32/34', '200'], ['White 36/38', '210'], ['White 40', '220'], ['White 42', '230'], ['Colour 30/32/34', '205'], ['Colour 36/38', '215'], ['Colour 40', '225']]) await box(k).fill(v);
   await btn('Save product').click(); await p.getByText('Product saved').waitFor(); await shot('product');
+  await p.getByRole('tab', { name: 'What it costs you' }).click(); await box('White 30/32/34').fill('160'); await box('White 40').fill('170'); await p.getByLabel('Discount the supplier gives you').fill('10'); await p.getByRole('cell', { name: '144', exact: true }).waitFor();
+  await btn('Save product').click(); await p.getByText('Product saved').last().waitFor(); await p.getByText('Old orders and bills keep').waitFor({ state: 'detached' }); await shot('product-cost');
 
   // order sheet, with a new customer typed on the way
   await go('/orders/new'); await p.getByRole('combobox').click(); await p.getByRole('combobox').fill('Sample Shop'); await btn('+ Add new customer "Sample Shop"').click();
@@ -79,6 +81,15 @@ try {
   await btn('I have sent it').click(); await btn('Goods received').waitFor(); await shot('buying');
   await go('/stock?p=senorita'); await btn('Count Senorita').click(); await box('Senorita White H/L 32').fill('10'); await btn('Save count').click(); await p.getByText('in stock, worth').waitFor(); await shot('stock');
 
+  // cost and profit: 90 x (180 - 144) + 18 x (198 - 153); everything else has no cost yet
+  await go('/expenses'); await go('/reports'); await p.getByText('How the profit is worked out').waitFor(); await p.getByText('Costs are missing for').waitFor(); await shot('profit-missing');
+  assert.match(await p.locator('tfoot').innerText(), /Real profit so far\s+4,050/);
+  await btn('Fill in the costs').click(); for (const [d, v] of [['Large two tone', '120'], ['Gents No 1', '180']]) await box('Cost of ' + d).fill(v); await shot('profit-fill'); await btn('Save costs').click(); await p.getByText('Costs saved').waitFor();
+  await p.locator('tfoot', { hasText: '8,742' }).waitFor(); assert.match(await p.locator('tfoot').innerText(), /8,742/); await shot('profit'); // + 24 x 38 + 84 x 45
+  await p.getByRole('tab', { name: 'Sales and payments' }).click(); await p.getByText('Received').waitFor();
+  await go('/bills'); await p.getByRole('link', { name: 'APP-0001' }).click(); await p.getByText('Profit on this bill').waitFor(); await shot('bill-profit'); assert(!/profit|cost/i.test(await frame().innerText()));
+  await btn('Fill in the costs').click(); await box('Cost of School half').fill('150'); await shot('bill-costs'); await btn('Save costs').click(); await p.getByText('Costs saved').waitFor();
+
   // a new sheet made by the owner
   await go('/products/new'); await box('Product name').fill('Teen Bra'); await box('Add to Rows').fill('Pink, Skin'); await p.locator('form button').first().click(); await btn('Save product').click(); await p.getByText('Product saved').waitFor(); await p.getByRole('tab', { name: 'Sheet design' }).click(); await shot('designer');
   for (const x of ['/', '/orders', '/bills', '/buying', '/reports', '/settings', '/expenses', '/payments', '/products']) { await go(x); await p.waitForTimeout(300); await shot('page' + x.replace('/', '-')); }
@@ -87,7 +98,7 @@ try {
 
   // phone
   await p.setViewportSize({ width: 390, height: 844 });
-  for (const x of ['/', '/orders', '/bills', '/bills/new']) { await go(x); await p.waitForTimeout(300); await shot('phone' + x.replaceAll('/', '-'), false); const w = await p.evaluate(() => document.documentElement.scrollWidth); assert(w <= 391, `${x} is ${w} wide on a phone`); }
+  for (const x of ['/', '/orders', '/bills', '/bills/new', '/reports', '/products/senorita']) { await go(x); await p.waitForTimeout(300); await shot('phone' + x.replaceAll('/', '-'), false); const w = await p.evaluate(() => document.documentElement.scrollWidth); assert(w <= 391, `${x} is ${w} wide on a phone`); }
   await go('/orders'); await p.locator('select').selectOption('all'); await p.getByRole('link', { name: 'ORD-0001' }).click(); await p.locator('.sheet').waitFor(); await shot('phone-sheet', true);
   assert.deepEqual(errors, []); console.log('ALL SCREENS PASSED');
 } catch (e) { await p.screenshot({ path: `${out}/FAILED.png` }); console.log(String(e.stack).slice(0, 1500), '\npage errors:', errors); process.exitCode = 1; }

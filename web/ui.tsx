@@ -83,11 +83,11 @@ export function Combo({ opts, v, pick, placeholder, onNew, newLabel, free, autoF
 
 export const blankCustomer = (name = ''): Customer => ({ id: newId(), name, contact: '', town: '', phone: '', whatsapp: '', email: '', address: '', discount_bp: 0, discount_show: 'full', bill_type: null, credit_days: 0, credit_limit_cents: 0, opening_cents: 0, notes: '', active: 1 });
 export function CustomerPick({ id, set, disabled }: { id: string | null; set: (id: string) => void; disabled?: boolean }) {
-  const { boot, reload } = useStore(), [adding, setAdding] = useState<Customer | null>(null);
+  const { boot, reload, can } = useStore(), [adding, setAdding] = useState<Customer | null>(null);
   const cur = boot.customers.find((c) => c.id === id);
   if (disabled) return <div className="in" style={{ background: 'var(--soft)' }}>{cur?.name}</div>;
   return <>
-    <Combo v={cur?.name ?? ''} placeholder="Type the shop name" opts={boot.customers.filter((c) => c.active).map((c) => ({ id: c.id, label: c.name, detail: c.town }))} pick={(o) => set(o.id)} newLabel="Add new customer" onNew={(t) => setAdding(blankCustomer(t))} />
+    <Combo v={cur?.name ?? ''} placeholder="Type the shop name" opts={boot.customers.filter((c) => c.active).map((c) => ({ id: c.id, label: c.name, detail: c.town }))} pick={(o) => set(o.id)} newLabel="Add new customer" onNew={can('customers.edit') ? (t) => setAdding(blankCustomer(t)) : undefined} />
     {adding && <Modal title="New customer" close={() => setAdding(null)}><div className="stack">
       <F label="Shop or customer name"><Text v={adding.name} set={(name) => setAdding({ ...adding, name })} autoFocus /></F>
       <div className="cols"><F label="Town"><Text v={adding.town} set={(town) => setAdding({ ...adding, town })} /></F><F label="Phone"><Text v={adding.phone} set={(phone) => setAdding({ ...adding, phone })} inputMode="tel" /></F></div>
