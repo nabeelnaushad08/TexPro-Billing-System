@@ -11,7 +11,8 @@ const client = () => {
   };
   const ok = async (...a) => { const r = await go(...a); assert.equal(r.status, 200, `${a[0]} ${a[1]}: ${JSON.stringify(r.data)}`); return r.data; };
   const no = async (status, ...a) => { const r = await go(...a); assert.equal(r.status, status, `${a[0]} ${a[1]} gave ${r.status}: ${JSON.stringify(r.data)}`); return r.data.error; };
-  return { go, ok, no };
+  const raw = (path) => fetch(base + '/api/' + path, { headers: { cookie } });
+  return { go, ok, no, raw };
 };
 let n = 0; const step = (t) => console.log(`ok ${++n} ${t}`);
 const a = client(), day = (d) => new Date(Date.now() + 5.5 * 36e5 + d * 864e5).toISOString().slice(0, 10), T = day(0);
@@ -321,6 +322,25 @@ step('costs can be filled in and corrected; returns, months and cancelled bills 
   const mine = (await s.ok('GET', 'dashboard')).done.today.map((x) => x.label); assert(mine.includes('Bills changed') && mine.includes('Cheques banked'), mine.join());
   assert((await a.ok('GET', 'dashboard')).news.some((x) => x.did === 'marked a cheque as returned'));
   step('phone numbers, print copies, cheque register, what-changed history and dashboards');
+}
+
+{ // product pictures
+  const jpg = (n, fill) => { const x = Buffer.alloc(n, fill); x[0] = 0xff; x[1] = 0xd8; x[2] = 0xff; x[n - 2] = 0xff; x[n - 1] = 0xd9; return x; };
+  const pics = { small: jpg(9000, 1).toString('base64'), large: jpg(90000, 2).toString('base64') }, now = async (who = s) => (await who.ok('GET', 'bootstrap')).products.find((p) => p.id === 'senorita').picture;
+  await s.no(403, 'PUT', 'products/senorita/picture', pics); await s.no(403, 'POST', 'products/senorita/picture/remove'); await a.no(404, 'PUT', 'products/nothing/picture', pics);
+  for (const bad of [{ small: pics.small }, { ...pics, large: Buffer.from('<svg onload=alert(1)>'.repeat(20)).toString('base64') }, { ...pics, small: '%%%' }]) await a.no(400, 'PUT', 'products/senorita/picture', bad);
+  await a.no(413, 'PUT', 'products/senorita/picture', { ...pics, small: jpg(50000, 1).toString('base64') }); await a.no(413, 'PUT', 'products/senorita/picture', { ...pics, large: jpg(500000, 1).toString('base64') });
+  assert.equal(await now(), null);
+  const v1 = (await a.ok('PUT', 'products/senorita/picture', pics)).picture; assert.equal(await now(), v1);
+  let r = await s.raw(`pictures/senorita/small/${v1}`); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/jpeg'); assert.match(r.headers.get('cache-control'), /private.*immutable/); assert(Buffer.from(await r.arrayBuffer()).equals(jpg(9000, 1)));
+  r = await s.raw(`pictures/senorita/large/${v1}`); assert(Buffer.from(await r.arrayBuffer()).equals(jpg(90000, 2)));
+  await a.ok('PUT', 'products/senorita', { ...P.senorita, picture: null }); assert.equal(await now(), v1); // saving the product leaves the picture alone
+  const v2 = (await a.ok('PUT', 'products/senorita/picture', { ...pics, small: jpg(8000, 3).toString('base64') })).picture; assert.notEqual(v2, v1);
+  r = await s.raw(`pictures/senorita/small/${v1}`); assert.equal(r.headers.get('cache-control'), 'no-store'); assert.equal((await r.arrayBuffer()).byteLength, 8000); // an old address shows the new picture and is not kept
+  assert.equal((await client().raw(`pictures/senorita/small/${v2}`)).status, 401);
+  const did = uid(), d = client(); await a.ok('PUT', `users/${did}`, { username: 'driver9', name: 'Driver', role: 'delivery', changes: {}, key: K2 }); await d.ok('POST', 'login', { username: 'driver9', key: K2 }); assert.equal((await d.raw(`pictures/senorita/small/${v2}`)).status, 403);
+  await a.ok('POST', 'products/senorita/picture/remove'); assert.equal(await now(), null); r = await s.raw(`pictures/senorita/small/${v2}`); assert.equal(r.status, 404); assert.equal(r.headers.get('cache-control'), 'no-store');
+  step('product pictures: who may add and see them, what is refused, and new versions');
 }
 
 await s.ok('POST', 'password', { old: K2, key: K }); await s.no(403, 'POST', 'password', { old: K2, key: K });

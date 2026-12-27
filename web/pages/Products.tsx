@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { formatMoney, formatQty } from '../../shared/calc';
-import type { Cell, Col, Group, Layout, Product, Row } from '../../shared/types';
-import { newId, post, put } from '../api';
+import { formatMoney } from '../../shared/calc';
+import type { Col, Group, Layout, Product, Row } from '../../shared/types';
+import { newId, put } from '../api';
 import { blankSheetDoc } from '../docs';
+import { Pic, PicChoose, PictureEdit, sendPicture, type Shrunk } from '../Picture';
 import { Share } from '../Share';
 import { SheetGrid, SheetSummary } from '../SheetGrid';
-import { A, Loading, nav, unsaved, useLoad, useStore, useUnsaved } from '../store';
+import { A, nav, unsaved, useStore, useUnsaved } from '../store';
 import { Badge, Check, Do, F, Icon, isBad, MoneyIn, PercentIn, QtyIn, Tabs, Text } from '../ui';
 import { Margins } from './Profit';
 
@@ -14,9 +15,9 @@ export function PriceGrid({ layout: l, get, set, hint }: { layout: Layout; get: 
 }
 
 export function ProductList() {
-  const { boot, can } = useStore(), cats = [...new Set(boot.products.map((p) => p.category))];
+  const { boot, can } = useStore(), cats = [...new Set(boot.products.map((p) => p.category))], pics = can('products.edit') || boot.products.some((p) => p.picture);
   return <><div className="head"><h1 className="grow">Products and prices</h1>{can('products.edit') && <A className="btn main-btn" to="/products/new"><Icon n="plus" />New sheet</A>}</div>
-    {cats.map((k) => <section key={k} className="panel flush scroll"><h2>{k || 'Other'}</h2><table className="table cards"><tbody>{boot.products.filter((p) => p.category === k).map((p) => { const all = p.layout.rowGroups.length * p.layout.colGroups.length, n = p.prices.filter((x) => x.price !== null).length, noCost = all - p.prices.filter((x) => x.cost !== null).length, v = p.prices.flatMap((x) => (x.price === null ? [] : [x.price])); return <tr key={p.id} className={'go' + (p.active ? '' : ' off')} onClick={() => nav('/products/' + p.id)}><td className="strong"><A to={'/products/' + p.id} onClick={(e) => e.stopPropagation()}>{p.name}</A></td><td className="muted">{p.layout.rows.length} rows, {p.layout.cols.length} {p.layout.cols.length === 1 ? 'column' : 'columns'}</td><td>{n ? `Rs ${formatMoney(Math.min(...v))}${Math.max(...v) !== Math.min(...v) ? ` to ${formatMoney(Math.max(...v))}` : ''}` : ''}</td><td>{n < all && <Badge c="amber">{n ? `${all - n} ${all - n === 1 ? 'price' : 'prices'} missing` : 'No prices yet'}</Badge>}{can('costs.view') && noCost > 0 && <> <Badge c="amber">{noCost < all ? `${noCost} ${noCost === 1 ? 'cost' : 'costs'} missing` : 'No costs yet'}</Badge></>}</td></tr>; })}</tbody></table></section>)}</>;
+    {cats.map((k) => <section key={k} className="panel flush scroll"><h2>{k || 'Other'}</h2><table className="table cards"><tbody>{boot.products.filter((p) => p.category === k).map((p) => { const all = p.layout.rowGroups.length * p.layout.colGroups.length, n = p.prices.filter((x) => x.price !== null).length, noCost = all - p.prices.filter((x) => x.cost !== null).length, v = p.prices.flatMap((x) => (x.price === null ? [] : [x.price])); return <tr key={p.id} className={'go' + (p.active ? '' : ' off')} onClick={() => nav('/products/' + p.id)}><td className="strong"><span className="named">{pics && <RowPic p={p} />}<A to={'/products/' + p.id} onClick={(e) => e.stopPropagation()}>{p.name}</A></span></td><td className="muted">{p.layout.rows.length} rows, {p.layout.cols.length} {p.layout.cols.length === 1 ? 'column' : 'columns'}</td><td>{n ? `Rs ${formatMoney(Math.min(...v))}${Math.max(...v) !== Math.min(...v) ? ` to ${formatMoney(Math.max(...v))}` : ''}` : ''}</td><td>{n < all && <Badge c="amber">{n ? `${all - n} ${all - n === 1 ? 'price' : 'prices'} missing` : 'No prices yet'}</Badge>}{can('costs.view') && noCost > 0 && <> <Badge c="amber">{noCost < all ? `${noCost} ${noCost === 1 ? 'cost' : 'costs'} missing` : 'No costs yet'}</Badge></>}</td></tr>; })}</tbody></table></section>)}</>;
 }
 
 const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24) || 'x';
@@ -45,9 +46,15 @@ function Lines<T extends Row | Col>({ what, list, groups, set, example }: { what
   </section>;
 }
 
+/** On the list: the picture, or a quick way to add one without opening the product. */
+function RowPic({ p }: { p: Product }) {
+  const { reload, can, toast } = useStore();
+  return p.picture || !can('products.edit') ? <Pic p={p} side={44} /> : <PicChoose className="addpic" label={`Add a picture of ${p.name}`} got={async (s) => { await sendPicture(p.id, s); await reload(); toast('Picture saved'); }}><Icon n="camera" /></PicChoose>;
+}
+
 export function ProductPage({ id, copy }: { id: string; copy: string | null }) {
   const { boot, reload, can, toast } = useStore(), isNew = id === 'new', from = boot.products.find((p) => p.id === (copy ?? id));
-  const [p, setP] = useState<Product>(() => (from ? (copy ? { ...from, id: newId(), name: '', active: 1, track_stock: 0, sort: boot.products.length + 1 } : from) : { id: newId(), name: '', category: boot.prefs.categories[0] ?? '', supplier_id: null, unit_key: boot.units[0].key, layout: START, discountable: 1, buy_discount_bp: 0, track_stock: 0, low_pcs: 0, sort: boot.products.length + 1, active: 1, prices: [] }));
+  const [p, setP] = useState<Product>(() => (from ? (copy ? { ...from, id: newId(), name: '', picture: null, active: 1, track_stock: 0, sort: boot.products.length + 1 } : from) : { id: newId(), name: '', category: boot.prefs.categories[0] ?? '', supplier_id: null, unit_key: boot.units[0].key, layout: START, discountable: 1, buy_discount_bp: 0, track_stock: 0, low_pcs: 0, sort: boot.products.length + 1, active: 1, picture: null, prices: [] })), [waiting, setWaiting] = useState<Shrunk | null>(null);
   const [dirty, setDirty] = useState(false), [tab, setTab] = useState<'prices' | 'cost' | 'sheet'>(isNew ? 'sheet' : 'prices'), [each, setEach] = useState(false);
   useUnsaved(dirty);
   if (!isNew && !from) return <div className="empty">Product not found</div>;
@@ -58,7 +65,7 @@ export function ProductPage({ id, copy }: { id: string; copy: string | null }) {
   return <>
     <div className="head"><h1 className="grow">{isNew ? 'New sheet' : p.name}</h1>{!isNew && <A className="btn" to={'/products/new?copy=' + p.id}>Copy to a new sheet</A>}</div>
     {isNew && !dirty && !copy && <div className="panel"><h2>Start from</h2><div className="chips"><button className={'chip' + (p.layout === START ? ' on' : '')} onClick={() => setP({ ...p, layout: START })}>Colours and sizes</button><button className={'chip' + (p.layout === LIST ? ' on' : '')} onClick={() => setP({ ...p, layout: LIST })}>Simple list of items</button>{boot.products.filter((x) => x.active).map((x) => <button key={x.id} className="chip" onClick={() => nav('/products/new?copy=' + x.id)}>Copy of {x.name}</button>)}</div></div>}
-    <div className="panel"><div className="cols"><F label="Product name"><Text v={p.name} set={(name) => up({ name })} /></F><F label="Category"><input className="in" list="pcat" value={p.category} onChange={(e) => up({ category: e.target.value })} /><datalist id="pcat">{[...new Set([...boot.prefs.categories, ...boot.products.map((x) => x.category)])].map((c) => <option key={c} value={c} />)}</datalist></F>
+    <div className="panel"><PictureEdit p={{ ...p, picture: from?.picture ?? null }} isNew={isNew} waiting={waiting} setWaiting={(s) => { setWaiting(s); setDirty(true); }} /><div className="cols"><F label="Product name"><Text v={p.name} set={(name) => up({ name })} /></F><F label="Category"><input className="in" list="pcat" value={p.category} onChange={(e) => up({ category: e.target.value })} /><datalist id="pcat">{[...new Set([...boot.prefs.categories, ...boot.products.map((x) => x.category)])].map((c) => <option key={c} value={c} />)}</datalist></F>
       <F label="Bought from"><select className="in" value={p.supplier_id ?? ''} onChange={(e) => up({ supplier_id: e.target.value || null })}><option value="">Not set</option>{boot.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></F><F label="Usually counted in"><select className="in" value={p.unit_key} onChange={(e) => up({ unit_key: e.target.value })}>{boot.units.map((u) => <option key={u.key} value={u.key}>{u.label}</option>)}</select></F>
       <F label={`Low stock level (${unit.label})`} hint="Reminds you when a size drops to this"><QtyIn unit={unit.pcs} v={p.low_pcs === 0 ? null : p.low_pcs} set={(v) => up({ low_pcs: v ?? 0 })} /></F></div>
       <div className="row" style={{ marginTop: 12, gap: 22 }}><Check on={!!p.discountable} set={(v) => up({ discountable: v ? 1 : 0 })}>Customer discounts apply to this</Check><Check on={!!p.active} set={(v) => up({ active: v ? 1 : 0 })}>In use</Check></div></div>
@@ -69,21 +76,6 @@ export function ProductPage({ id, copy }: { id: string; copy: string | null }) {
     {tab === 'sheet' && <><div className="cols" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))' }}><Lines what="Rows" example="Pink, Navy H/L, Navy S/L" list={p.layout.rows} groups={p.layout.rowGroups} set={(rows, rowGroups) => up({ layout: { ...p.layout, rows, rowGroups } })} /><Lines what="Columns" example="44, 46" list={p.layout.cols} groups={p.layout.colGroups} set={(cols, colGroups) => up({ layout: { ...p.layout, cols, colGroups } })} /></div>
       <section className="panel"><h2>How the sheet looks</h2><SheetGrid title={p.name || 'Product'} layout={p.layout} cells={[]} unit={unit.pcs} mode="view" /><SheetSummary title={p.name || 'Product'} layout={p.layout} cells={[]} unit={unit.pcs} unitLabel={unit.label} rate={val('price')} /></section></>}
     {!isNew && !dirty && <section className="panel"><h2>Empty sheet for writing by hand</h2>{each ? <Share kind="sheet" doc={() => blankSheetDoc(p, unit.label)} message={`${p.name} order sheet`} /> : <button className="btn" onClick={() => setEach(true)}>Print or send an empty sheet</button>}</section>}
-    {(dirty || isNew) && <div className="bar"><span className="grow muted">Old orders and bills keep the prices and costs they were made with.</span><Do className="btn main-btn" act={async () => { if (isBad(p.low_pcs, p.buy_discount_bp, ...p.prices.flatMap((x) => [x.price, x.list]))) throw new Error('Correct the box marked red'); await put('products/' + p.id, p); unsaved.on = false; setDirty(false); await reload(); toast('Product saved'); if (isNew) nav('/products/' + p.id, true); }}>Save product</Do></div>}
+    {(dirty || isNew) && <div className="bar"><span className="grow muted">Old orders and bills keep the prices and costs they were made with.</span><Do className="btn main-btn" act={async () => { if (isBad(p.low_pcs, p.buy_discount_bp, ...p.prices.flatMap((x) => [x.price, x.list]))) throw new Error('Correct the box marked red'); await put('products/' + p.id, p); if (waiting) { await sendPicture(p.id, waiting); setWaiting(null); } unsaved.on = false; setDirty(false); await reload(); toast('Product saved'); if (isNew) nav('/products/' + p.id, true); }}>Save product</Do></div>}
   </>;
-}
-
-export function Stock({ start }: { start: string | null }) {
-  const { boot, reload, can } = useStore(), l = useLoad<{ product_id: string; r: string; c: string; pcs: number }[]>('stock'), prods = boot.products.filter((p) => p.active), [at, setAt] = useState(start ?? prods[0]?.id), [count, setCount] = useState<Cell[] | null>(null), p = prods.find((x) => x.id === at);
-  useUnsaved(!!count?.length);
-  if (!p) return <div className="empty">Add a product first</div>;
-  const u = boot.units.find((x) => x.key === p.unit_key) ?? boot.units[0], price = (r: string, c: string) => { const a = p.layout.rows.find((x) => x.id === r), b = p.layout.cols.find((x) => x.id === c); return p.prices.find((x) => x.rg === a?.group && x.cg === b?.group)?.price ?? 0; };
-  return <><div className="head"><h1 className="grow">Stock</h1></div><div className="chips" style={{ marginBottom: 16 }}>{prods.map((x) => <button key={x.id} className={'chip' + (x.id === at ? ' on' : '')} onClick={() => { if (count?.length && !confirm('Leave this count without saving?')) return; setCount(null); setAt(x.id); }}>{x.name}</button>)}</div>
-    <Loading of={l}>{() => { const mine = l.data!.filter((x) => x.product_id === p.id && x.pcs !== 0 && p.layout.rows.some((r) => r.id === x.r) && p.layout.cols.some((c) => c.id === x.c)), total = mine.reduce((a, x) => a + x.pcs, 0); return <section className="panel stack">
-      {!p.track_stock && !count && <p className="note blue">Stock is not counted for {p.name} yet. Count it once, and from then on bills take stock out and received goods add to it.</p>}
-      {count ? <><p>Type what is on the shelf now, in {u.label}. Boxes you leave empty stay as they are. Type 0 if there is none.</p><SheetGrid key="c" title={p.name} layout={p.layout} cells={count} unit={u.pcs} mode="count" set={setCount} hint={(r, c) => { const n = mine.find((x) => x.r === r && x.c === c)?.pcs; return n ? { text: `was ${formatQty(n, u.pcs)}`, bad: false } : null; }} />
-        <div className="row"><Do className="btn main-btn" done="Stock count saved" disabled={!count.length} act={async () => { if (isBad(...count.map((c) => c.s))) throw new Error('Correct the box marked red'); await post(`stock/${p.id}/count`, { cells: count.filter((c) => c.s !== null).map((c) => ({ r: c.r, c: c.c, pcs: c.s })) }); setCount(null); await reload(); await l.reload(); }}>Save count</Do><button className="btn" onClick={() => setCount(null)}>Stop counting</button></div></>
-        : <>{!!p.track_stock && <><SheetGrid title={p.name} layout={p.layout} cells={mine.map((x) => ({ r: x.r, c: x.c, o: x.pcs, s: x.pcs < 0 || (p.low_pcs > 0 && x.pcs <= p.low_pcs) ? x.pcs : null }))} unit={u.pcs} mode="view" hint={(r, c) => { const n = mine.find((x) => x.r === r && x.c === c)?.pcs ?? 0; return n < 0 ? { text: 'count again', bad: true } : p.low_pcs > 0 && n <= p.low_pcs ? { text: 'low', bad: true } : null; }} />
-          <p><b>{formatQty(total, u.pcs)} {u.label}</b> in stock{can('prices.view') && <>, worth Rs {formatMoney(mine.reduce((a, x) => a + Math.max(0, x.pcs) * price(x.r, x.c), 0))} at standard prices</>}.</p></>}{can('stock.count') && <div><button className="btn main-btn" onClick={() => setCount([])}>Count {p.name}</button></div>}</>}
-    </section>; }}</Loading></>;
 }

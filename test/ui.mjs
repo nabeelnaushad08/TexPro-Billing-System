@@ -95,7 +95,7 @@ try {
   await btn('Apsara').click(); await box('Apsara White 34').fill('20'); await box('Name for the empty row').fill('Pink'); await box('Apsara Pink 36').fill('4'); await btn('Save order').click(); await p.getByText('Send this order sheet').waitFor();
   { const d = p.waitForEvent('download'); await btn('Save PDF').click(); await (await d).saveAs(`${out}/order-A4.pdf`); }
   await btn('I have sent it').click(); await btn('Goods received').waitFor(); await shot('buying');
-  await go('/stock?p=senorita'); await btn('Count Senorita').click(); await box('Senorita White H/L 32').fill('10'); await btn('Save count').click(); await p.getByText('in stock, worth').waitFor(); await shot('stock');
+  await go('/stock?p=senorita'); await btn('Count Senorita').click(); await box('Senorita White H/L 32').fill('10'); await btn('Save count').click(); await btn('Save').click(); await p.getByText('worth Rs').waitFor(); await shot('stock');
 
   // cost and profit: 90 x (180 - 144) + 18 x (198 - 153); everything else has no cost yet
   await go('/expenses'); await go('/reports'); await p.getByText('How the profit is worked out').waitFor(); await p.getByText('Costs are missing for').waitFor(); await shot('profit-missing');
