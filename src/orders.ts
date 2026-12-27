@@ -140,6 +140,8 @@ export async function setOrderStatus(c: Ctx) {
     : to === 'open' ? o.status === 'cancelled' || (o.status === 'delivered' && !allBilled)
     : o.kind === 'supplier' && o.status === 'open';
   if (!ok) throw new HttpError(409, billed && to === 'cancelled' ? 'This order has a bill. Cancel the bill first.' : 'That step is not possible for this order now');
+  const out = ['delivered', 'cancelled'].includes(to) ? await one(c.env, `SELECT number, carrier_name FROM deliveries WHERE order_id = ? AND status IN ('new','assigned','accepted','on_way','arrived')`, oid) : null;
+  if (out) throw new HttpError(409, `Delivery ${out.number}${out.carrier_name ? ` with ${out.carrier_name}` : ''} is not finished. Finish or cancel that first.`);
   await save(c.env, [
     stmt(c.env, 'UPDATE orders SET status = ?, version = version + 1 WHERE id = ? AND version = ?', to, oid, o.version),
     mustHaveChanged(c.env),

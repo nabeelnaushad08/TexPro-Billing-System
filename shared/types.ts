@@ -17,7 +17,9 @@ export interface Product {
 export interface Sheet { id: string; product_id: string; title: string; layout: Layout; unit_label: string; unit_pcs: number; cells: Cell[]; invoice_id?: string | null; invoice_number?: string | null }
 export type DiscountShow = 'full' | 'amount' | 'hidden';
 export interface Party {
-  id: string; name: string; contact: string; phone: string; whatsapp: string; email: string; address: string;
+  id: string; name: string; contact: string; phone: string; whatsapp: string; email: string; address: string; phone2: string;
+  /** The exact place on the map, or null while nobody has marked it. */
+  lat: number | null; lng: number | null;
   opening_cents: number; notes: string; active: number;
 }
 export interface Customer extends Party { town: string; discount_bp: number; discount_show: DiscountShow; bill_type: string | null; credit_days: number; credit_limit_cents: number }
@@ -55,4 +57,4 @@ export interface Payment {
   cheque_no: string | null; bank: string | null; cheque_date: string | null; cheque_status: ChequeStatus | null; status_date: string | null; notes: string; void: number;
 }
 export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced';
-export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'campaign'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. */ need: Perm[] }
+export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'campaign'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. */ need: Perm[]; /** Set when it is for one person only. */ user?: string }

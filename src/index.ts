@@ -12,6 +12,7 @@ import { tick } from './sending';
 import { publicPage } from './page';
 import { hook } from './whatsapp';
 import { type WaBox, unlock } from './vault';
+import * as del from './deliveries';
 import { dashboard } from './dashboard';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
@@ -38,6 +39,18 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', `orders/${ID}`, ['orders.view', 'buying.view'], ord.getOrder],
   ['PUT', `orders/${ID}`, ['orders.edit', 'orders.check', 'buying.edit'], ord.saveOrder],
   ['POST', `orders/${ID}/status`, ['orders.cancel', 'deliveries.assign', 'buying.edit'], ord.setOrderStatus],
+  ['GET', `orders/${ID}/deliveries`, ['orders.view', 'buying.view', 'deliveries.assign'], del.orderDeliveries],
+  ['GET', 'deliveries', ['deliveries.do', 'deliveries.assign'], del.listDeliveries],
+  ['GET', 'delivery-people', 'deliveries.assign', del.deliveryPeople],
+  ['GET', `deliveries/${ID}`, ['deliveries.do', 'deliveries.assign'], del.getDelivery],
+  ['PUT', `deliveries/${ID}`, 'deliveries.assign', del.saveDelivery],
+  ['POST', `deliveries/${ID}/step`, ['deliveries.do', 'deliveries.assign'], del.stepDelivery],
+  ['POST', `deliveries/${ID}/keep-spot`, 'deliveries.assign', del.keepSpot],
+  ['POST', `deliveries/${ID}/items`, ['deliveries.do', 'deliveries.assign'], del.addItem],
+  ['POST', `deliveries/${ID}/items/${ID}/remove`, ['deliveries.do', 'deliveries.assign'], del.removeItem],
+  ['GET', 'delivery-items/waiting', 'payments.edit', del.waitingItems],
+  ['POST', `delivery-items/${ID}/receive`, ['deliveries.assign', 'payments.edit'], del.receiveItem],
+  ['POST', 'place', ['customers.edit', 'suppliers.edit', 'deliveries.assign'], del.resolvePlace],
   ['GET', 'stock', 'stock.view', ord.stock],
   ['POST', `stock/${ID}/count`, 'stock.count', ord.countStock],
   ['GET', 'invoices', 'bills.view', inv.listInvoices],

@@ -14,5 +14,5 @@ for (let i = 0; i < 150; i++) { try { if ((await fetch(url + '/api/health')).ok)
 const t = spawn(process.execPath, [`test/${name}.mjs`, url, ...rest], { stdio: 'inherit' });
 const code = await new Promise((r) => t.on('exit', r));
 const bad = log.split('\n').filter((l) => /Request failed|Reminder failed|Campaign step failed|Uncaught/.test(l)); if (bad.length) console.log(bad.join('\n'));
-if (process.platform === 'win32') execFileSync('taskkill', ['/T', '/F', '/PID', String(s.pid)], { stdio: 'ignore' }); else s.kill();
+if (process.platform === 'win32') { try { execFileSync('taskkill', ['/T', '/F', '/PID', String(s.pid)], { stdio: 'ignore' }); } catch { s.kill(); /* part of it had already stopped */ } } else s.kill();
 process.exit(code || (bad.length ? 1 : 0));
