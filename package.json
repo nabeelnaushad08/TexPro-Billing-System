@@ -18,7 +18,8 @@
     "test": "vitest run",
     "test:api": "npm run build && node test/run.mjs api",
     "test:ui": "npm run build && node test/run.mjs ui",
-    "test:roles": "npm run build && node test/run.mjs roles"
+    "test:roles": "npm run build && node test/run.mjs roles",
+    "test:pictures": "npm run build && node test/run.mjs pictures"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

@@ -24,6 +24,7 @@ Rules worth keeping:
 - A sale whose cost is not known is left out of the profit and reported as missing, never counted as profit.
 - Bills and payments are cancelled, never deleted. Before a bill is changed, a full copy goes to `invoice_versions`.
 - A bill made from an order changes the order's boxes with it, and stock moves by the difference, so all three always agree.
+- Product pictures are shrunk on the device, kept in `product_pictures`, and shown on the screens only. Never add them to `web/docs.ts` or `web/print.ts`.
 - Balances are worked out from the bills and payments each time, not stored.
 
 ## Run locally
@@ -46,6 +47,7 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
     npm run test:api                  the server rules, on a throwaway database
     npm run test:ui                   the real screens, in the installed Chrome
     npm run test:roles                one login of each kind, and what each may open
+    npm run test:pictures             pictures of products, from a phone photo to the order sheet
     npm run deploy                    checks, builds, updates the live database and goes live
 
 Pushing to GitHub does not deploy. The first owner sign-in needs the `SETUP_CODE` secret (`npx wrangler secret put SETUP_CODE`), which stops working once an owner exists.
