@@ -6,6 +6,7 @@ import { quoteOf } from '../quotes';
 import { A, Loading, useLoad, useStore } from '../store';
 import { Badge, Icon, OrderBadge, Rs } from '../ui';
 import { MyDeliveries } from './Deliveries';
+import { MyLabeling } from './Labeling';
 
 interface Order { id: string; number: string; date: string; due_date: string | null; status: string; name: string }
 interface Dash {
@@ -80,7 +81,8 @@ export function Home() {
         </div>}
         <div className="two"><div>
           {can('deliveries.do') && <MyDeliveries quiet={role !== 'delivery'} changed={l.reload} />}
-          {role !== 'delivery' && <section className="panel flush"><h2>{office ? 'Coming up' : 'Waiting for you'}</h2><div className="tasks">
+          {role !== 'owner' && can('labeling.do') && <MyLabeling changed={l.reload} />}
+          {role !== 'delivery' && role !== 'labeling' && <section className="panel flush"><h2>{office ? 'Coming up' : 'Waiting for you'}</h2><div className="tasks">
               {soon.map((a, i) => <Task key={'s' + i} to={a.link} title={a.text} detail={a.detail} right={<>{left(a)}<Badge c="amber">Soon</Badge></>} />)}
               {queue.map((o) => <Task key={o.id} to={'/orders/' + o.id} title={`${NEXT[o.status]} for ${o.name}, ${o.number}`} detail={wait(o, now)} right={<Badge>Pending</Badge>} />)}
               {!soon.length && !queue.length && <p className="empty muted">{urgent.length ? 'Nothing else is waiting.' : 'Nothing is waiting. You are up to date.'}</p>}</div></section>}

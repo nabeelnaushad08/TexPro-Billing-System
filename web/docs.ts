@@ -1,5 +1,6 @@
 import { calcInvoice, formatMoney, formatPercent, formatQty, found, niceDate, printedCompany, summarise } from '../shared/calc';
 import type { Company, Customer, Invoice, Order, Party, Payment, Product, Sheet } from '../shared/types';
+import { type LabelSheet, doz, monthName } from '../shared/labeling';
 import type { Block, Doc } from './print';
 
 const partyLines = (p: Party | Customer) => [p.name, ...p.address.split('\n'), 'town' in p && !p.address.includes(p.town) ? p.town : '', p.phone].filter(Boolean);
@@ -89,4 +90,21 @@ export function statementDoc(c: Customer, details: Company, start: number, rows:
       { t: 'totals', rows: [{ label: 'Balance to pay', value: 'Rs ' + formatMoney(bal), strong: true }] }, ...(company.bank ? [{ t: 'text', text: company.bank } as Block] : []),
     ],
   };
+}
+
+/** One person's month: what was given, what came back, transport and pay, with the signature when there is one. */
+export function labelDoc(s: LabelSheet, details: Company, signature: string | null): Doc {
+  const company = printedCompany(details), inMonth = (x: { date: string }) => x.date.slice(0, 7) === s.month, back = s.receipts.filter(inMonth), fares = s.fares.filter(inMonth), pays = s.payments.filter((p) => p.month === s.month);
+  const given = s.batches.flatMap((b) => b.lines.map((l) => ({ date: b.date, no: b.number, text: l.description, pcs: l.pcs, back: l.back_pcs, left: l.pcs - l.back_pcs - l.lost_pcs, lost: l.lost_pcs })));
+  const got = back.flatMap((r) => r.lines.map((l) => ({ date: r.date, no: l.number, text: l.description, pcs: l.pcs, lost: l.lost_pcs }))), blocks: Block[] = [];
+  if (given.length) blocks.push({ t: 'text', text: 'Given for labeling' }, { t: 'table', cols: [{ label: 'Date', w: 14 }, { label: 'No', w: 14 }, { label: 'Item', w: 39 }, { label: 'Dozens', w: 11, right: true }, { label: 'Back', w: 11, right: true }, { label: 'Still out', w: 11, right: true }],
+    rows: given.map((g) => [niceDate(g.date), g.no, g.text + (g.lost ? ` (${doz(g.lost)} lost)` : ''), formatQty(g.pcs, 12), formatQty(g.back, 12), g.left ? formatQty(g.left, 12) : '']), slim: given.map((g) => ({ main: `${niceDate(g.date)} ${g.text}`, sub: `Back ${doz(g.back)}`, right: doz(g.pcs) })) });
+  const mats = s.batches.filter((b) => b.materials.length).map((b) => `${niceDate(b.date)} ${b.number}: ${b.materials.map((m) => `${m.name} ${m.qty}`).join(', ')}`);
+  if (mats.length) blocks.push({ t: 'text', text: 'Materials given\n' + mats.join('\n') });
+  if (got.length) blocks.push({ t: 'text', text: 'Received and checked' }, { t: 'table', cols: [{ label: 'Date', w: 16 }, { label: 'No', w: 16 }, { label: 'Item', w: 52 }, { label: 'Dozens', w: 16, right: true }],
+    rows: got.map((g) => [niceDate(g.date), g.no, g.text + (g.lost ? ` (${doz(g.lost)} lost)` : ''), formatQty(g.pcs, 12)]), foot: ['', '', 'Total this month', formatQty(back.reduce((a, r) => a + r.pcs, 0), 12)], slim: got.map((g) => ({ main: `${niceDate(g.date)} ${g.text}`, right: doz(g.pcs) })) });
+  if (fares.length) blocks.push({ t: 'text', text: 'Transport' }, { t: 'table', cols: [{ label: 'Date', w: 16 }, { label: 'Paid by', w: 58 }, { label: 'Rs.', w: 26, right: true }], rows: fares.map((f) => [niceDate(f.date), (f.paid_by === 'company' ? 'Company' : s.worker.name) + (f.notes ? `, ${f.notes}` : ''), formatMoney(f.amount_cents)]), slim: fares.map((f) => ({ main: `${niceDate(f.date)} ${f.paid_by === 'company' ? 'Company' : s.worker.name}`, right: formatMoney(f.amount_cents) })) });
+  for (const p of pays) blocks.push({ t: 'totals', rows: [{ label: `${doz(p.pcs)} at ${formatMoney(p.rate_cents)}`, value: formatMoney(p.work_cents) }, ...(p.fares_cents ? [{ label: 'Transport given back', value: formatMoney(p.fares_cents) }] : []), { label: `Paid ${niceDate(p.date)}`, value: 'Rs ' + formatMoney(p.amount_cents), strong: true }] });
+  if (!pays.length && s.due?.total_cents) blocks.push({ t: 'totals', rows: [{ label: `${doz(s.due.pcs)} at ${formatMoney(s.rate_cents!)}`, value: formatMoney(s.due.work_cents) }, ...(s.due.fares_cents ? [{ label: 'Transport to give back', value: formatMoney(s.due.fares_cents) }] : []), { label: 'Not paid yet', value: 'Rs ' + formatMoney(s.due.total_cents), strong: true }] });
+  return { file: `Labeling ${s.worker.name} ${s.month}`, heading: 'LABELING SHEET', company, meta: [['Month', monthName(s.month)]], to: { label: 'Name', lines: [s.worker.name, s.worker.phone].filter(Boolean) }, blocks, signs: ['Checked by', 'Received by'], signed: signature };
 }

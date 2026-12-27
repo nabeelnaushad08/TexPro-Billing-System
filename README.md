@@ -28,6 +28,8 @@ Rules worth keeping:
 - A bill or supplier order can take back only what it moved itself (`correction` in `src/stock.ts`). An item is in the count from its first count on.
 - A line written straight on a bill says its sizes in `invoice_lines.boxes`. Without them the line is listed on the Stock page until someone chooses them or counts again.
 - Every box in every count is kept in `stock_counts`, also when nothing was different. A count is refused if stock moved while counting.
+- Goods given for labeling (`src/labeling.ts`) stay in the stock figure, because they still belong to the company. Only pieces lost there make a stock move. A shelf count adds what is out, and is refused if that changed meanwhile.
+- Labeling pay counts only what the office received and checked. The person's own "finished" is a note. Each payment keeps its own rate, closes the receipts and transport it covers, and makes its own expense.
 - Goods returned are in `return_items`, with the cost of the original bill when it is known. Damaged goods do not go back into stock.
 - In the profit, a return takes off its value and gives back the cost of goods that can be sold again. It counts on the day of the return, so an earlier month never moves.
 - Product pictures are shrunk on the device, kept in `product_pictures`, and shown on the screens only. Never add them to `web/docs.ts` or `web/print.ts`.
@@ -64,6 +66,7 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
     npm run test:api                  the server rules, on a throwaway database
     npm run test:stock                everything that can throw the stock off
     npm run test:stock-ui             the stock screens, in the installed Chrome
+    npm run test:labeling             goods given for labeling, pay, and what a labeling person can see
     node test/run.mjs deliveries      deliveries and who may see them (build first)
     node test/run.mjs deliveries-ui   a delivery from the office to the phone and back (build first)
     npm run test:ui                   the real screens, in the installed Chrome

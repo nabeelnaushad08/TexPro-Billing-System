@@ -7,7 +7,7 @@ export type Block =
   | { t: 'totals'; rows: { label: string; value: string; strong?: boolean }[] }
   | { t: 'grid'; title: string; layout: Layout; value: (r: string, c: string) => string; sum?: (rg: string, cg: string) => string; total: string; unitLabel: string }
   | { t: 'text'; text: string };
-export interface Doc { file: string; heading: string; company: Company | null; meta: [string, string][]; to: { label: string; lines: string[] } | null; blocks: Block[]; signs?: string[]; footer?: string }
+export interface Doc { file: string; heading: string; company: Company | null; meta: [string, string][]; to: { label: string; lines: string[] } | null; blocks: Block[]; signs?: string[]; /** A signature drawn on the screen, shown over the last line. */ signed?: string | null; footer?: string }
 
 const MM: Record<Paper, [number, number]> = { A4: [210, 297], A5: [148, 210], '80': [80, 0], '58': [58, 0] };
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -20,7 +20,7 @@ const CSS = `*{box-sizing:border-box}body{margin:0;color:#000;font-family:'Libre
 p,h1,h2{margin:0}.top{display:flex;justify-content:space-between;gap:8mm;align-items:flex-start}.logo{height:15mm;display:block;margin-bottom:2mm}h1{font-size:1.75em;letter-spacing:.03em;text-align:right}.meta{margin-left:auto;border-collapse:collapse}.meta td{padding:.4mm 0 .4mm 5mm;text-align:right}.meta td:last-child{font-weight:700}
 .to{margin:6mm 0 5mm}.to b{font-size:1.15em}.g{color:#444}table.t{width:100%;border-collapse:collapse}.t th{background:#061e45;color:#fff;text-align:left;padding:1.8mm 2mm;font-size:.92em}.t td{padding:1.7mm 2mm;border-bottom:.2mm solid #bbb;vertical-align:top}.t .r{text-align:right;white-space:nowrap}.t tfoot td{font-weight:700;border-bottom:0;border-top:.4mm solid #000}tr{break-inside:avoid}
 .tot{margin:3mm 0 0 auto;width:46%;border-collapse:collapse}.tot td{padding:1.2mm 2mm;text-align:right}.tot td:first-child{text-align:left}.tot .s td{font-weight:700;font-size:1.25em;border-top:.5mm solid #000}.x{margin-top:4mm;white-space:pre-line}
-.signs{display:flex;gap:16mm;margin-top:18mm;break-inside:avoid}.signs div{flex:1;border-top:.3mm solid #000;padding-top:1.5mm;text-align:center}.foot{margin-top:7mm;text-align:center;white-space:pre-line;color:#333}
+.signs{display:flex;gap:16mm;margin-top:18mm;break-inside:avoid}.signs div{flex:1;border-top:.3mm solid #000;padding-top:1.5mm;text-align:center;position:relative}.signs img{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);height:16mm;max-width:100%}.foot{margin-top:7mm;text-align:center;white-space:pre-line;color:#333}
 .gr{border-collapse:separate;border-spacing:0;margin:0 0 4mm;font-weight:700;width:100%}.gr th,.gr td{border:.2mm solid #000;height:7.4mm;text-align:center;padding:0 1.5mm}.gr .n{background:#111;color:#fff;text-transform:uppercase}.gr .l{text-align:right;text-transform:uppercase;white-space:nowrap;width:1%;font-size:.93em}.gr .gap{border:0;width:2mm;padding:0}.gr .sp td{border:0;height:2mm}
 .sm{border-collapse:collapse;font-weight:700;width:100%;margin-bottom:4mm}.sm td,.sm th{border:.4mm solid #000;text-align:center;height:7.4mm;padding:0 2mm;text-transform:uppercase}.gt{display:flex;justify-content:flex-end;font-weight:700;margin-bottom:6mm}.gt span{border:.4mm solid #000;padding:1.8mm 4mm;text-transform:uppercase}.gt span+span{border-left:0;min-width:24mm;text-align:center}.sheetb{break-inside:avoid}
 .slim h1{text-align:center;font-size:1.35em;margin:1.5mm 0}.slim .c{text-align:center}.slim .logo{margin:0 auto 1mm;height:11mm}.slim hr{border:0;border-top:.3mm dashed #000;margin:1.6mm 0}.lr{display:flex;justify-content:space-between;gap:2mm}.lr span:last-child{white-space:nowrap}.big{font-size:1.25em;font-weight:700}.slim .x,.slim .foot{margin-top:2mm;color:#000}.copy+.copy{break-before:page}`;
@@ -59,7 +59,7 @@ export function toHtml(d: Doc, paper: Paper, copies = 1): string {
         h += `<div class="gt"><span>${esc(b.title)} total ${esc(b.unitLabel)}</span><span>${esc(b.total) || '&nbsp;'}</span></div></div>`;
       }
     }
-    if (d.signs) h += `<div class="signs">${d.signs.map((s) => `<div>${esc(s)}</div>`).join('')}</div>`;
+    if (d.signs) h += `<div class="signs">${d.signs.map((s, i) => `<div>${d.signed && i === d.signs!.length - 1 ? `<img src="${esc(d.signed)}" alt="">` : ''}${esc(s)}</div>`).join('')}</div>`;
   }
   if (d.footer) h += `<p class="foot">${esc(d.footer)}</p>`;
   const [w, hh] = MM[paper], pad = slim ? (paper === '80' ? '3mm 4mm 6mm' : '2mm 3mm 6mm') : '0';
@@ -199,7 +199,7 @@ export async function toPdf(d: Doc, paper: Paper): Promise<File> {
         }
       }
     }
-    if (d.signs && !slim) { room(24); y += 18; const w = (W - 2 * M - 16 * (d.signs.length - 1)) / d.signs.length; d.signs.forEach((s, i) => { const x = M + i * (w + 16); pdf.setLineWidth(0.3); pdf.setDrawColor(0); pdf.line(x, y, x + w, y); put(s, x + w / 2, y + 1.2, 1, false, 'center'); }); y += lh() + 2; }
+    if (d.signs && !slim) { room(24); y += 18; const w = (W - 2 * M - 16 * (d.signs.length - 1)) / d.signs.length; d.signs.forEach((s, i) => { const x = M + i * (w + 16); pdf.setLineWidth(0.3); pdf.setDrawColor(0); if (d.signed && i === d.signs!.length - 1) pdf.addImage(d.signed, 'PNG', x + w / 2 - 24, y - 16, 48, 16); pdf.line(x, y, x + w, y); put(s, x + w / 2, y + 1.2, 1, false, 'center'); }); y += lh() + 2; }
     if (d.footer) { y += slim ? 2 : 6; para(d.footer, W / 2, W - 2 * M, 1, false, 'center'); }
     return { pdf, y: y + M };
   };

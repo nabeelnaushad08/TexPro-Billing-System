@@ -17,6 +17,7 @@ import { Stock } from './pages/Stock';
 import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { CampaignEdit, CampaignPage, Campaigns } from './pages/Campaigns';
+import { GiveOut, Labeling, LabelingPerson } from './pages/Labeling';
 import { Collected, DeliveryList, DeliveryPage, NewDelivery } from './pages/Deliveries';
 
 const Assistant = lazy(() => import('./Assistant'));
@@ -24,7 +25,7 @@ const Assistant = lazy(() => import('./Assistant'));
 /** Address, name, picture, and who sees it: people with one of these permissions. The first four a person may see are also the phone's bottom bar. */
 const MENU: [string, string, string, Perm[]][] = [
   ['/', 'Home', 'home', []], ['/orders', 'Orders', 'orders', ['orders.view']], ['/deliveries', 'Deliveries', 'truck', ['deliveries.do', 'deliveries.assign', 'payments.edit']], ['/bills', 'Bills', 'bills', ['bills.view']], ['/customers', 'Customers', 'people', ['customers.view']], ['/cheques', 'Cheques', 'cheque', ['payments.view', 'suppliers.money']], ['/payments', 'Payments', 'pay', ['payments.view', 'suppliers.money']],
-  ['/stock', 'Stock', 'stock', ['stock.view']], ['/buying', 'Buying orders', 'orders', ['buying.view']], ['/suppliers', 'Suppliers', 'factory', ['suppliers.view']], ['/products', 'Products, prices', 'products', ['prices.view']], ['/expenses', 'Expenses', 'expense', ['expenses.edit']], ['/campaigns', 'Campaigns', 'send', ['campaigns.send']], ['/reports', 'Reports', 'report', ['reports.view']], ['/settings', 'Settings', 'settings', []],
+  ['/stock', 'Stock', 'stock', ['stock.view']], ['/labeling', 'Labeling', 'tag', ['labeling.manage', 'labeling.do']], ['/buying', 'Buying orders', 'orders', ['buying.view']], ['/suppliers', 'Suppliers', 'factory', ['suppliers.view']], ['/products', 'Products, prices', 'products', ['prices.view']], ['/expenses', 'Expenses', 'expense', ['expenses.edit']], ['/campaigns', 'Campaigns', 'send', ['campaigns.send']], ['/reports', 'Reports', 'report', ['reports.view']], ['/settings', 'Settings', 'settings', []],
 ];
 
 function page(path: string, q: URLSearchParams) {
@@ -42,6 +43,7 @@ function page(path: string, q: URLSearchParams) {
     case 'expenses': return <Expenses />;
     case 'products': return b ? <ProductPage key={path + q} id={b} copy={q.get('copy')} /> : <ProductList />;
     case 'stock': return <Stock key={q.get('p')} start={q.get('p')} />;
+    case 'labeling': return b ? (c === 'give' ? <GiveOut key={path + q} person={b} batch={q.get('batch')} /> : <LabelingPerson key={b} id={b} />) : <Labeling />;
     case 'campaigns': return b === 'new' ? <CampaignEdit key={path + q} copy={q.get('copy')} /> : b ? (c === 'edit' ? <CampaignEdit key={path} id={b} /> : <CampaignPage key={path} id={b} />) : <Campaigns key={path + q} tab={q.get('tab')} />;
     case 'reports': return <Reports />;
     case 'settings': return <Settings />;

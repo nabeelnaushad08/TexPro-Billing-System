@@ -3,7 +3,7 @@ import { type Ctx, HttpError, audit, id, one, random, save, stmt } from './lib';
 import type { Perm } from '../shared/access';
 
 /** Everyone who is shown products in the system also sees their pictures. */
-export const SEES_PRODUCTS: Perm[] = ['orders.view', 'bills.view', 'stock.view', 'buying.view', 'prices.view'];
+export const SEES_PRODUCTS: Perm[] = ['orders.view', 'bills.view', 'stock.view', 'buying.view', 'prices.view', 'labeling.manage'];
 const MAX = { small: 40_000, large: 400_000 };
 
 /** The browser has already made the picture small. This makes sure that it did, and that it is a JPEG and nothing else. */

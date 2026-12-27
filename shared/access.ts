@@ -26,6 +26,9 @@ export const PERMS = {
   'suppliers.view': ['Stock and buying', 'See suppliers and their phone numbers'],
   'suppliers.edit': ['Stock and buying', 'Add and change suppliers'],
   'suppliers.money': ['Stock and buying', 'See what you owe suppliers, enter their bills and pay them'],
+  'labeling.do': ['Labeling', 'Label and pack the goods given to them, and see their own pay'],
+  'labeling.manage': ['Labeling', 'Give out goods for labeling and check them when they come back'],
+  'labeling.pay': ['Labeling', 'See and make the labeling payments'],
   'prices.view': ['Products and prices', 'See selling prices'],
   'products.edit': ['Products and prices', 'Change products and standard prices'],
   'costs.view': ['Products and prices', 'See cost prices and profit'],
@@ -45,10 +48,10 @@ export const NEEDS: Partial<Record<Perm, Perm[]>> = {
   'payments.view': ['customers.view'], 'payments.edit': ['payments.view'], 'deliveries.assign': ['orders.view', 'customers.view'],
   'stock.count': ['stock.view'], 'buying.view': ['suppliers.view'], 'buying.edit': ['buying.view'],
   'suppliers.edit': ['suppliers.view'], 'suppliers.money': ['suppliers.view'], 'products.edit': ['prices.view'], 'costs.view': ['prices.view'],
-  'campaigns.send': ['customers.view'],
+  'campaigns.send': ['customers.view'], 'labeling.pay': ['labeling.manage'],
 };
 
-export type Job = 'manager' | 'orders' | 'stores' | 'accounts' | 'delivery';
+export type Job = 'manager' | 'orders' | 'stores' | 'accounts' | 'delivery' | 'labeling';
 export type Role = 'owner' | Job;
 export type WorksFor = 'company' | 'third' | 'tied';
 export const WORKS_FOR: Record<WorksFor, string> = { company: 'Company staff', third: 'Third party', tied: 'Tied to the company' };
@@ -56,7 +59,7 @@ export const WORKS_FOR: Record<WorksFor, string> = { company: 'Company staff', t
 export const JOBS: Record<Job, { title: string; about: string; perms: Perm[] }> = {
   manager: {
     title: 'Manager', about: 'Runs the daily work. Sees everything except cost prices and settings.',
-    perms: ALL.filter((p) => !['costs.view', 'settings.edit', 'payments.remove', 'products.edit', 'deliveries.do'].includes(p)),
+    perms: ALL.filter((p) => !['costs.view', 'settings.edit', 'payments.remove', 'products.edit', 'deliveries.do', 'labeling.do'].includes(p)),
   },
   orders: { title: 'Order taker', about: 'Takes orders from shops and follows them.', perms: ['orders.view', 'orders.edit', 'customers.view', 'customers.edit', 'prices.view', 'stock.view'] },
   stores: { title: 'Stores', about: 'Picks the items, checks them against the order, and counts stock.', perms: ['orders.view', 'orders.check', 'stock.view', 'stock.count'] },
@@ -65,6 +68,7 @@ export const JOBS: Record<Job, { title: string; about: string; perms: Perm[] }> 
     perms: ['orders.view', 'customers.view', 'customers.edit', 'customers.money', 'prices.view', 'prices.special', 'bills.view', 'bills.edit', 'payments.view', 'payments.edit', 'expenses.edit', 'suppliers.view', 'suppliers.money', 'reports.view'],
   },
   delivery: { title: 'Delivery', about: 'Sees only the deliveries given to them.', perms: ['deliveries.do'] },
+  labeling: { title: 'Labeling and packing', about: 'Sees only the goods given to them to label and pack, and their own pay.', perms: ['labeling.do'] },
 };
 export const roleTitle = (r: Role) => (r === 'owner' ? 'Owner' : JOBS[r].title);
 

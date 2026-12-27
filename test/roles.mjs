@@ -24,7 +24,7 @@ try {
     const first = await mk('Sample Shop A', 0); await mk('Sample Shop B', 1); await mk('Sample Shop C', 6); return first;
   });
   await o.goto(base + '/settings?tab=users');
-  const people = [['Manager', 'mgr'], ['Order taker', 'taker'], ['Stores', 'stores'], ['Accounts and billing', 'acc'], ['Delivery', 'driver']];
+  const people = [['Manager', 'mgr'], ['Order taker', 'taker'], ['Stores', 'stores'], ['Accounts and billing', 'acc'], ['Delivery', 'driver'], ['Labeling and packing', 'labeler']];
   for (const [job, user] of people) {
     await o.getByRole('button', { name: 'Add a person' }).click(); const d = o.getByRole('dialog');
     await d.getByLabel('Name', { exact: true }).fill('Test ' + user); await d.getByLabel('Username').fill(user); await d.locator('input[type=password]').fill(PW); await d.getByRole('radio', { name: new RegExp('^' + job) }).click();
@@ -35,7 +35,7 @@ try {
   await o.getByText('1 changed').waitFor(); await o.waitForTimeout(3500); await o.screenshot({ path: `${out}/people.png`, fullPage: true });
   await o.goto(base + '/'); await o.locator('h1').first().waitFor(); await o.waitForTimeout(500); await o.screenshot({ path: `${out}/home-owner.png`, fullPage: true });
 
-  const want = { mgr: ['Home', 'Orders', 'Deliveries', 'Bills', 'Customers', 'Cheques', 'Payments', 'Stock', 'Buying orders', 'Suppliers', 'Products, prices', 'Expenses', 'Campaigns', 'Reports', 'Settings'], taker: ['Home', 'Orders', 'Customers', 'Products, prices', 'Settings'], stores: ['Home', 'Orders', 'Stock', 'Settings'], acc: ['Home', 'Orders', 'Deliveries', 'Bills', 'Customers', 'Cheques', 'Payments', 'Suppliers', 'Products, prices', 'Expenses', 'Reports', 'Settings'], driver: ['Home', 'Deliveries', 'Settings'] };
+  const want = { mgr: ['Home', 'Orders', 'Deliveries', 'Bills', 'Customers', 'Cheques', 'Payments', 'Stock', 'Buying orders', 'Suppliers', 'Products, prices', 'Expenses', 'Campaigns', 'Reports', 'Settings'], taker: ['Home', 'Orders', 'Customers', 'Products, prices', 'Settings'], stores: ['Home', 'Orders', 'Stock', 'Settings'], acc: ['Home', 'Orders', 'Deliveries', 'Bills', 'Customers', 'Cheques', 'Payments', 'Suppliers', 'Products, prices', 'Expenses', 'Reports', 'Settings'], driver: ['Home', 'Deliveries', 'Settings'], labeler: ['Home', 'Settings'] };
   await Promise.all(Object.keys(want).map(async (user) => {
     const p = await open(); await signIn(p, user); const items = await menu(p);
     // Other parts of the system may add their own pages, so look for what has to be there and what must not be.

@@ -20,6 +20,7 @@ import { publicPage } from './page';
 import { hook } from './whatsapp';
 import { type WaBox, unlock } from './vault';
 import * as del from './deliveries';
+import * as lab from './labeling';
 import { alertsFor, dashboard } from './dashboard';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
@@ -65,6 +66,21 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', `deliveries/${ID}/items/${ID}/remove`, ['deliveries.do', 'deliveries.assign'], del.removeItem],
   ['GET', 'delivery-items/waiting', 'payments.edit', del.waitingItems],
   ['POST', `delivery-items/${ID}/receive`, ['deliveries.assign', 'payments.edit'], del.receiveItem],
+  ['GET', 'labeling', 'labeling.manage', lab.overview],
+  ['GET', 'labeling/mine', 'labeling.do', lab.mine],
+  ['GET', `labeling/workers/${ID}`, 'labeling.manage', lab.workerSheet],
+  ['PUT', 'labeling/settings', 'labeling.pay', lab.saveSettings],
+  ['PUT', `labeling/batches/${ID}`, 'labeling.manage', lab.saveBatch],
+  ['POST', `labeling/batches/${ID}/cancel`, 'labeling.manage', lab.cancelBatch],
+  ['PUT', `labeling/receipts/${ID}`, 'labeling.manage', lab.receive],
+  ['POST', `labeling/receipts/${ID}/remove`, 'labeling.manage', lab.removeReceipt],
+  ['PUT', `labeling/fares/${ID}`, 'labeling.manage', lab.saveFare],
+  ['POST', `labeling/fares/${ID}/remove`, 'labeling.manage', lab.removeFare],
+  ['POST', 'labeling/done', 'labeling.do', lab.markDone],
+  ['PUT', `labeling/payments/${ID}`, 'labeling.pay', lab.pay],
+  ['GET', `labeling/payments/${ID}`, ['labeling.do', 'labeling.pay'], lab.getPayment],
+  ['POST', `labeling/payments/${ID}/sign`, ['labeling.do', 'labeling.pay'], lab.sign],
+  ['POST', `labeling/payments/${ID}/remove`, 'payments.remove', lab.removePayment],
   ['POST', 'place', ['customers.edit', 'suppliers.edit', 'deliveries.assign'], del.resolvePlace],
   ['GET', 'invoices', 'bills.view', inv.listInvoices],
   ['GET', `invoices/${ID}`, 'bills.view', inv.getInvoice],
@@ -135,7 +151,7 @@ const routes: [string, RegExp, Who, Handler][] = ([
  * The mark is read before the data and changed after a save, so an old answer can never look new. What changes without
  * a save here (messages delivered, the clock) shows within ten minutes.
  */
-const MARKED = /^\/api\/(bootstrap|dashboard|alerts|orders|invoices|payments|expenses|(customers|suppliers)\/balances|stock|stock\/open|deliveries|reports|reports\/profit)$/;
+const MARKED = /^\/api\/(bootstrap|dashboard|alerts|orders|invoices|payments|expenses|(customers|suppliers)\/balances|stock|stock\/open|deliveries|labeling|labeling\/mine|labeling\/workers\/[\w-]+|reports|reports\/profit)$/;
 const tagFor = async (env: AppEnv, req: Request, url: URL) => (await sha256([await markNow(env), req.headers.get('cookie'), url.pathname, url.search].join('|'))).slice(0, 32);
 
 async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {

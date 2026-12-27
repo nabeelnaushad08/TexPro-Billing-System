@@ -6,6 +6,7 @@ import { broughtIn, lowStock, returnedGoods, undoMoves } from './stock';
 import { backupTrouble } from './backup';
 import { deliveryAlerts } from './deliveries';
 import { ownerTrouble } from './owners';
+import { labelingAlerts } from './labeling';
 import type { Alert, User } from '../shared/types';
 
 const PAY_COLS = ['id', 'number', 'direction', 'customer_id', 'supplier_id', 'invoice_id', 'date', 'method', 'amount_cents', 'cheque_no', 'bank', 'cheque_date', 'cheque_status', 'status_date', 'notes', 'goods', 'void', 'created_by', 'created_at', 'party_name', 'invoice_number'];
@@ -69,6 +70,7 @@ export async function saveSupplierBill(c: Ctx) {
 }
 export async function voidRow(c: Ctx, table: 'supplier_bills' | 'expenses') {
   const rid = id(c.params[0]);
+  if (table === 'expenses' && (await one(c.env, 'SELECT 1 FROM label_payments WHERE id = ?1 AND void = 0 UNION ALL SELECT 1 FROM label_fares WHERE id = ?1 AND void = 0', rid))) throw new HttpError(409, 'This was entered on the Labeling page. Remove it there, and it goes from here too.');
   await save(c.env, [stmt(c.env, `UPDATE ${table} SET void = 1 WHERE id = ?`, rid), audit(c, table === 'expenses' ? 'Removed expense' : 'Removed supplier bill', '', rid)]);
   return { ok: true };
 }
@@ -108,7 +110,7 @@ export async function allAlerts(env: AppEnv, sums?: Promise<Sum[]>): Promise<Ale
       UNION SELECT c.id, c.name, c.prices, c.problem FROM campaigns c WHERE c.problem <> '' AND c.status IN ('scheduled','done') AND c.send_at > ?
       UNION SELECT c.id, c.name, c.prices, t.reason FROM campaigns c JOIN wa_templates t ON t.name = c.wa_template WHERE t.state = 'rejected' AND (c.status = 'scheduled' OR EXISTS (SELECT 1 FROM campaign_runs r WHERE r.campaign_id = c.id AND r.status = 'sending'))`, Date.now() - 7 * 864e5),
   ]);
-  const [trouble, unsent] = await Promise.all([backupTrouble(env), ownerTrouble(env)]);
+  const [trouble, unsent, work, labels] = await Promise.all([backupTrouble(env), ownerTrouble(env), deliveryAlerts(env), labelingAlerts(env)]);
   const out: Alert[] = cheques.map((q) => ({
     need: [q.direction === 'in' ? 'payments.view' : 'suppliers.money'], kind: q.direction === 'in' ? 'cheque' : 'cheque_out', key: `cheque|${q.id}|${q.cheque_date}`, level: q.cheque_date <= now ? 'now' : 'soon', amount: q.amount_cents, link: '/cheques',
     text: q.direction === 'in' ? `Bank the cheque from ${q.name}` : `Your cheque to ${q.name} is due`,
@@ -131,7 +133,7 @@ export async function allAlerts(env: AppEnv, sums?: Promise<Sum[]>): Promise<Ale
   }
   for (const d of brought.pickups) out.push({ need: ['buying.edit'], kind: 'stock', key: `pickup|${d.number}`, level: 'now', link: d.order_id ? `/buying/${d.order_id}` : '/buying', text: `Take in the goods from ${d.place}`, detail: `${d.order_number ?? d.number} was collected. Stock goes up when you receive it` });
   for (const r of brought.returns) out.push({ need: ['payments.edit'], kind: 'stock', key: `return|${r.number}`, level: 'now', link: `/customers/${r.customer_id}`, text: `Record the return from ${r.place}`, detail: `${r.number}: ${r.notes}` });
-  out.push(...await deliveryAlerts(env));
+  out.push(...work, ...labels);
   for (const h of hand) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', key: `hand|${h.id}`, level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });
   for (const h of stuck) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `${h.name} needs you`, detail: h.problem });
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'now' ? -1 : 1));

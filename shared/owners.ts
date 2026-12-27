@@ -31,7 +31,7 @@ export const keyOf = (a: Alert) => `${a.key ?? `${a.kind}|${a.link}|${a.text}`}|
 /** The owners see every reminder of the office. What is only for a delivery person is shown once, as the delivery itself. */
 export function forOwners(list: Alert[]): Alert[] {
   const office = new Set(list.filter((a) => !a.user).map((a) => a.link));
-  return list.filter((a) => !a.user || !office.has(a.link)).map((a) => (a.user ? { ...a, text: a.text.replace(/^New: /, '') } : a));
+  return list.filter((a) => !a.user || (a.kind !== 'labeling' && !office.has(a.link))).map((a) => (a.user ? { ...a, text: a.text.replace(/^New: /, '') } : a));
 }
 /** What is worth a message this minute: urgent things, and stock or money that has only now become a matter. */
 export const straightAway = (a: Alert, how: OwnerAlerts['how']) => !a.user && how[groupOf(a)] === 'now' && (a.level === 'now' || ['stock', 'collect'].includes(groupOf(a)));

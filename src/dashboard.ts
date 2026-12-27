@@ -12,6 +12,7 @@ export const WORK: Record<string, string> = {
   'Made order': 'Orders taken', 'Order marked checked': 'Orders checked', 'Made bill': 'Bills made', 'Changed bill': 'Bills changed', 'Received payment': 'Payments received',
   'Cheque marked banked': 'Cheques banked', 'Cheque marked deposited': 'Cheques banked', // the second is how it was written at first
   'Order marked delivered': 'Deliveries done', 'Delivery finished': 'Deliveries done', 'Order marked received': 'Goods received', 'Counted stock': 'Stock counts',
+  'Gave goods for labeling': 'Labeling batches given', 'Received labeled goods': 'Labeled goods received', 'Marked labeling finished': 'Labeling updates',
 };
 /** What others did that this person should hear about, and who hears it. */
 const NEWS: Record<string, [string, Perm[]]> = {

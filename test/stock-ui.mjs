@@ -21,7 +21,7 @@ try {
 
   // a bill written directly, with its sizes
   await go('/bills/new?customer=shop1'); await p.getByLabel('Choose or type an item').fill('Apsara White 30'); await p.getByRole('button', { name: 'Apsara White 30/32/34' }).click(); await box('Sizes of Apsara White 30/32/34').click();
-  await box('Apsara White 32').fill('1.5'); await box('Apsara White 34').fill('0+6'); await shot('sizes'); await btn('Use these sizes').click(); assert.equal(await box('Quantity').inputValue(), '2'); await shot('bill'); await btn('Save bill').click(); await p.getByText('This bill', { exact: true }).waitFor();
+  await box('Apsara White 32').fill('1.5'); await box('Apsara White 34').fill('0+6'); await shot('sizes'); await btn('Use these sizes').click(); await p.waitForFunction(() => document.querySelector('[aria-label="Quantity"]')?.value === '2', null, { timeout: 1000 }); await shot('bill'); await btn('Save bill').click(); await p.getByText('This bill', { exact: true }).waitFor();
   await go('/stock?p=apsara'); await p.getByRole('button', { name: 'Apsara White 32: 8.5', exact: true }).waitFor();
 
   // goods come back: half a dozen good, two pieces damaged; 180 each after the discount

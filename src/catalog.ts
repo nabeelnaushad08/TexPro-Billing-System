@@ -38,6 +38,8 @@ export async function bootstrap(c: Ctx) {
   if (!can(c, 'customers.money')) for (const x of customers) Object.assign(x, { opening_cents: 0 }, can(c, 'bills.edit') ? {} : TERMS);
   for (const x of customers) { x.discounts = JSON.parse(x.discounts); x.details = JSON.parse(x.details); }
   if (!can(c, 'suppliers.money')) for (const x of suppliers) x.opening_cents = 0;
+  // Bill numbers tell how much is sold, which is nothing for people from outside the office.
+  if (c.user.role === 'labeling' && !can(c, 'bills.view', 'orders.view')) { billTypes.length = 0; counters.length = 0; }
   return { user: c.user, ...s, billTypes, counters, products: prods, customers, suppliers };
 }
 

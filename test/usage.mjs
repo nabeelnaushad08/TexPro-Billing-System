@@ -42,6 +42,15 @@ for (let i = 0; i < 3; i++) {
   for (const w of [a, b]) { const r = await w.ok('GET', 'dashboard'); assert.equal(r.status, 204); note('nothing changed', r); }
 }
 for (const p of [`reports?from=${T.slice(0, 8)}01&to=${T}`, `reports/profit?from=${T.slice(0, 8)}01&to=${T}`]) note('report', await a.ok('GET', p));
+// Labeling: a person with a year of finished batches gets one more, sends it back in two parts, and is paid.
+const wid = uid(), lw = client(); await a.ok('PUT', `users/${wid}`, { username: 'labeler', name: 'Labeler', role: 'labeling', changes: {}, key: K }); await lw.ok('POST', 'login', { username: 'labeler', key: K });
+const pages = async () => { for (const p of ['labeling', `labeling/workers/${wid}`]) note('labeling', await a.ok('GET', p)); note('labeling', await lw.ok('GET', 'labeling/mine')); };
+for (let i = 0; i < 61; i++) {
+  const d = new Date(Date.parse(T) - (60 - i) * 6 * 864e5).toISOString().slice(0, 10), bid = uid(), rec = (x) => a.ok('PUT', `labeling/receipts/${uid()}`, { worker_id: wid, date: d, notes: '', lines: x }), give = await a.ok('PUT', `labeling/batches/${bid}`, { worker_id: wid, date: d, notes: '', materials: [{ name: 'Tags', qty: 5 }], lines: boxes.slice(0, 12).map((x) => ({ product_id: P.id, ...x, pcs: 24 })) });
+  const ls = (await a.ok('GET', `labeling/workers/${wid}?month=${d.slice(0, 7)}`, undefined, true)).data.batches.find((x) => x.id === bid).lines, last = i === 60; if (last) { note('labeling', give); await pages(); }
+  for (const pcs of last ? [12, 12] : [24]) { const x = await rec(ls.map((l) => ({ line_id: l.id, pcs }))); if (last) { note('labeling', x); await pages(); } }
+  if (i % 5 === 0) { const x = await a.ok('PUT', `labeling/payments/${uid()}`, { worker_id: wid, upto: d, date: d, rate_cents: 6000, notes: '', expect_total: (i ? 5 : 1) * 24 * 6000 }); if (last) { note('labeling', x); await pages(); } }
+}
 const back = await fetch(base + '/api/health?cron=*+*+*+*+*'); note('every minute', { rows: JSON.parse(back.headers.get('x-rows')) });
 // Reminders to the owners: every five minutes, with a full look after somebody saved something.
 const how = Object.fromEntries(['cheques', 'pay', 'collect', 'orders', 'stock', 'other'].map((k) => [k, 'now']));
@@ -81,7 +90,7 @@ const ORDERS = 60, saves = ORDERS * 5, polls = 10 * 60 * 4 + 10 * 30 * 10;
 for (const k of ['save order', 'check order', 'make bill', 'delivered', 'payment']) add(k, ORDERS, k);
 add('pages opened while working', ORDERS * (cost.pages.n / 3), 'pages');
 add('home page worked out again', saves + 60, 'home after a save'); add('home pages and bells, shared answer', Math.min(polls, (saves + 60) * 8), 'home already worked out');
-add('refreshes with nothing new', polls, 'nothing changed'); add('searches', 200, 'search'); add('reports', 30, 'report'); add('the job every minute', 1440, 'every minute');
+add('refreshes with nothing new', polls, 'nothing changed'); add('labeling pages and saves', 200, 'labeling'); add('searches', 200, 'search'); add('reports', 30, 'report'); add('the job every minute', 1440, 'every minute');
 add('reminders to the owners, the first look', 1, 'reminders, first'); add('reminders to the owners, a full look', 60, 'reminders, after a save'); add('reminders to the owners, nothing new', 288, 'reminders, quiet');
 for (const r of rows) console.log(`   ${r[0].padEnd(38)} ${String(r[1]).padStart(6)} times ${r[2].toLocaleString('en').padStart(11)} read ${r[3].toLocaleString('en').padStart(8)} written`);
 console.log(`   A busy day: ${day.read.toLocaleString('en')} rows read (${(day.read / 5e4).toFixed(0)}% of the free limit), ${day.written.toLocaleString('en')} written (${(day.written / 1e3).toFixed(0)}%)`);

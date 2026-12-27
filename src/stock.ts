@@ -1,6 +1,7 @@
 // The stock record. What is in the store is the sum of stock_moves; nothing is ever deleted from it, a mistake is put right by another move.
 import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, id, int, mustHaveChanged, need, one, save, stmt, str } from './lib';
 import { formatQty, groupLabel, today } from '../shared/calc';
+import { outForLabeling } from './labeling';
 import type { Box, Layout } from '../shared/types';
 
 export interface Move extends Box { p: string }
@@ -29,7 +30,7 @@ export async function correction(env: AppEnv, ref: string, moves: Move[], takes:
  * Writes moves for items whose stock is counted. Rows left empty for writing by hand are not an item, so they are never counted.
  * since = when the goods really moved, if that is only being written down now: a box counted after that was already counted right.
  */
-export function addMoves(c: Ctx, moves: Move[], reason: 'sale' | 'purchase' | 'return', ref: string, note = '', since: string | null = null) {
+export function addMoves(c: Ctx, moves: Move[], reason: 'sale' | 'purchase' | 'return' | 'count', ref: string, note = '', since: string | null = null) {
   return stmt(c.env, `INSERT INTO stock_moves (product_id, row_id, col_id, pcs, reason, ref_id, date, created_by, note)
     SELECT p.id, json_extract(value,'$.r'), json_extract(value,'$.c'), json_extract(value,'$.pcs'), ?2, ?3, ?4, ?5, ?6 FROM json_each(?1) JOIN products p ON p.id = json_extract(value,'$.p')
     WHERE p.track_stock = 1 AND json_extract(value,'$.r') NOT LIKE 'blank%' AND (?7 IS NULL OR NOT EXISTS (
@@ -80,9 +81,12 @@ export async function countStock(c: Ctx) {
     const r = id(x.r), k = id(x.c), had = now.get(`${r}|${k}`);
     if (((!l.rows.some((y) => y.id === r && !y.blank) || !l.cols.some((y) => y.id === k)) && !had) || seen.has(`${r}|${k}`)) throw new HttpError(400, 'A box does not belong to this sheet');
     seen.add(`${r}|${k}`);
-    return { r, c: k, n: int(x.pcs, 'Quantity', 0, 1e7), was: x.was === undefined || x.was === null ? null : int(x.was, 'Quantity', -1e9, 1e9), have: (had?.pcs ?? 0) as number, first: !had?.counts };
+    return { r, c: k, n: int(x.pcs, 'Quantity', 0, 1e7), was: x.was === undefined || x.was === null ? null : int(x.was, 'Quantity', -1e9, 1e9), away: x.out === undefined ? 0 : int(x.out, 'With labeling people', 0, 1e9), have: (had?.pcs ?? 0) as number, first: !had?.counts };
   });
   if (!cells.length) throw new HttpError(400, 'Count at least one box');
+  // Goods out for labeling are ours but not on the shelf. The page adds them to what was counted, and says how many it added.
+  const out = await outForLabeling(c.env, pid), other = cells.filter((x) => x.away !== (out.find((o) => o.r === x.r && o.c === x.c)?.pcs ?? 0));
+  if (other.length) throw new HttpError(409, `Goods went out for labeling or came back while you were counting: ${other.slice(0, 5).map((x) => boxName(l, x)).join(', ')}. Open the page again and count those.`);
   const moved = cells.filter((x) => x.was !== null && x.was !== x.have);
   if (moved.length) throw new HttpError(409, `Stock moved while you were counting: ${moved.slice(0, 5).map((x) => boxName(l, x)).join(', ')}${moved.length > 5 ? ` and ${moved.length - 5} more` : ''}. Count those again.`);
   const wrong = cells.filter((x) => x.n !== x.have && !x.first);
@@ -153,13 +157,13 @@ export async function broughtIn(env: AppEnv) {
 }
 
 export async function openStock(c: Ctx) {
-  const [u, brought, packed] = await Promise.all([
-    unplaced(c.env), broughtIn(c.env),
+  const [u, brought, out, packed] = await Promise.all([
+    unplaced(c.env), broughtIn(c.env), outForLabeling(c.env),
     // Billed but not delivered: already out of the count, though the goods may still be standing in the store.
     all(c.env, `SELECT os.product_id, oc.row_id r, oc.col_id c, sum(coalesce(oc.supplied_pcs, oc.ordered_pcs)) pcs FROM orders o CROSS JOIN order_sheets os ON os.order_id = o.id CROSS JOIN invoice_sheets x ON x.sheet_id = os.id
       CROSS JOIN order_cells oc ON oc.sheet_id = os.id WHERE o.kind = 'customer' AND o.status IN ('billed','checked') AND oc.row_id NOT LIKE 'blank%' GROUP BY 1,2,3 HAVING pcs > 0`),
   ]);
-  return { bills: can(c, 'bills.view') ? u.bills : [], returns: u.returns.filter((x) => can(c, x.direction === 'in' ? 'payments.view' : 'suppliers.money')), pickups: can(c, 'buying.view') ? brought.pickups : [], brought: can(c, 'payments.view') ? brought.returns : [], packed };
+  return { bills: can(c, 'bills.view') ? u.bills : [], returns: u.returns.filter((x) => can(c, x.direction === 'in' ? 'payments.view' : 'suppliers.money')), pickups: can(c, 'buying.view') ? brought.pickups : [], brought: can(c, 'payments.view') ? brought.returns : [], packed, out };
 }
 
 /** For each counted item: how many sizes are at or under its low level, empty, or below zero. */
