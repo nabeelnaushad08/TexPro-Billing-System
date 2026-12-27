@@ -151,10 +151,3 @@ Include only the fields the action needs. Write names as they were said, without
 Examples: "has Kamal Stores settled everything" -> {"action":"check","kind":"customer","name":"Kamal Stores"}
 "the cheque ending 456 came back from the bank" -> {"action":"cheque_status","ref":"456","status":"bounced"}
 "spent two thousand five hundred on petrol" -> {"action":"add_expense","amount":2500,"text":"petrol"}`;
-export const SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['action'],
-  properties: {
-    action: { type: 'string', enum: [...ACTIONS] }, page: { type: 'string', enum: [...PAGES] }, kind: { type: 'string', enum: [...KINDS] }, ref: { type: 'string' }, name: { type: 'string' },
-    status: { type: 'string', enum: ['open', 'checked', 'billed', 'delivered', 'cancelled', 'in_hand', 'deposited', 'cleared', 'bounced'] }, amount: { type: 'number' }, method: { type: 'string', enum: ['cash', 'bank', 'cheque'] }, from: { type: 'string' }, to: { type: 'string' }, text: { type: 'string' },
-  },
-};

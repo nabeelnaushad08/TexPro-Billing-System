@@ -117,8 +117,6 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', 'assistant', 'any', asst.understand],
   ['POST', 'assistant/hear', 'any', asst.hear],
   ['GET', 'assistant/find', 'any', asst.find],
-  ['GET', 'assistant/setup', 'owner', asst.setupInfo],
-  ['PUT', 'assistant/setup', 'owner', asst.saveSetup],
   ['GET', 'push', 'any', push.pushKey],
   ['POST', 'push', 'any', push.subscribe],
 ] as [string, string, Who, Handler][]).map(([m, p, w, h]) => [m, new RegExp(`^/api/${p}$`), w, h]);

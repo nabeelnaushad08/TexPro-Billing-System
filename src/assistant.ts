@@ -1,23 +1,15 @@
 // The voice assistant's server half. It only turns a sentence into a command and finds record numbers.
 // The browser then carries the command out through the same addresses as the screens, so a person can never
 // do more by voice than their own sign-in allows. No business records are sent to the AI, only the sentence.
-import Anthropic from '@anthropic-ai/sdk';
-import { type AppEnv, type Ctx, HttpError, all, audit, can, id, need, one, oneOf, ownerOnly, stmt, str } from './lib';
-import { type Action, PROMPT, SCHEMA, cleanAction, quickParse } from '../shared/assistant';
+import { type AppEnv, type Ctx, HttpError, all, can, id, need, oneOf, str } from './lib';
+import { type Action, PROMPT, cleanAction, quickParse } from '../shared/assistant';
 import { today } from '../shared/calc';
 
-const claudeKey = async (env: AppEnv) => (await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = '_claude'`))?.value ?? '';
 const firstJson = (t: string) => { try { return JSON.parse(/\{[^{}]*\}/.exec(t)?.[0] ?? ''); } catch { return null; } };
 
-async function askClaude(env: AppEnv, apiKey: string, text: string): Promise<Action> {
-  const ai = new Anthropic({ apiKey, baseURL: env.CLAUDE_TEST, timeout: 8000, maxRetries: 1 });
-  const r = await ai.messages.create({
-    model: 'claude-haiku-5-5', max_tokens: 1500, system: PROMPT(today()), messages: [{ role: 'user', content: text }],
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
-  });
-  if (r.stop_reason !== 'end_turn') throw new Error('Claude stopped: ' + r.stop_reason);
-  return cleanAction(firstJson(r.content.map((b) => (b.type === 'text' ? b.text : '')).join('')));
-}
+/** Cloudflare gives a free amount of AI each day. When it is used up it refuses until midnight UTC, and never charges on the Free plan. */
+const usedUp = (e: unknown) => /\b(3036|4006)\b|free allocation/i.test(String(e));
+const TOMORROW = 'It works again after 5:30 in the morning.';
 // Free models that run at Cloudflare. The second is asked only when the first does not answer.
 const MODELS = ['@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
 async function askFree(env: AppEnv, text: string): Promise<Action> {
@@ -29,7 +21,7 @@ async function askFree(env: AppEnv, text: string): Promise<Action> {
       const out = r?.choices?.[0]?.message?.content ?? r?.response, v = typeof out === 'string' ? firstJson(out) : out;
       if (v) return cleanAction(v);
       last = new Error('No command in the answer');
-    } catch (e) { last = e; }
+    } catch (e) { last = e; if (usedUp(e)) break; }
   }
   throw last;
 }
@@ -37,12 +29,9 @@ async function askFree(env: AppEnv, text: string): Promise<Action> {
 export async function understand(c: Ctx) {
   const text = str(c.body.text, 'What you said', 300, true), quick = quickParse(text);
   if (quick) return quick;
-  const apiKey = await claudeKey(c.env);
-  if (apiKey) try { return await askClaude(c.env, apiKey, text); } catch (e) {
-    console.error('Claude did not answer', e instanceof Anthropic.APIError ? e.status : String(e));
-  }
   try { return await askFree(c.env, text); } catch (e) {
     console.error('AI did not answer', String(e));
+    if (usedUp(e)) throw new HttpError(503, `Today's free AI is used up, so I only understand simple words now, like "open bills", "check order 12" or "received 5000 cash from" and the shop. Say help to hear more. ${TOMORROW}`);
     throw new HttpError(503, 'I could not work that out just now. Try simple words, like "open bills" or "check order 12".');
   }
 }
@@ -53,7 +42,7 @@ export async function hear(c: Ctx) {
   try {
     const r = (await c.env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio, language: 'en', initial_prompt: 'TexPro. Open bills. Check order 12. Cheque. Senorita. Apsara.' } as any)) as { text?: string };
     return { text: (r.text ?? '').trim() };
-  } catch (e) { console.error('Listening failed', String(e)); throw new HttpError(503, 'I could not hear that just now. Type it instead, or try again.'); }
+  } catch (e) { console.error('Listening failed', String(e)); if (usedUp(e)) throw new HttpError(503, `Today's free listening is used up. Type it instead, or use Chrome, which listens by itself. ${TOMORROW}`); throw new HttpError(503, 'I could not hear that just now. Type it instead, or try again.'); }
 }
 
 /** Finds an order, bill or cheque from a spoken number ("12" is ORD-0012), or the latest one. */
@@ -75,18 +64,4 @@ export async function find(c: Ctx) {
   // "12" means number 12, not 112. For a cheque the last digits are enough.
   const same = rows.filter((r) => /(\d+)\D*$/.exec(r.number)?.[1].replace(/^0+(?=\d)/, '') === n);
   return (same.length || kind !== 'cheque' ? same : n.length >= 3 ? rows : []).slice(0, 5);
-}
-
-export async function setupInfo(c: Ctx) { ownerOnly(c); return { claude: !!(await claudeKey(c.env)) }; }
-export async function saveSetup(c: Ctx) {
-  ownerOnly(c);
-  const k = str(c.body.key, 'Key', 300);
-  if (!k) { await c.env.DB.batch([stmt(c.env, `DELETE FROM settings WHERE key = '_claude'`), audit(c, 'Removed the Claude key', '')]); return { claude: false }; }
-  if (!/^sk-ant-[\w-]{20,}$/.test(k)) throw new HttpError(400, 'That does not look like a Claude API key. It starts with sk-ant-');
-  try { await new Anthropic({ apiKey: k, baseURL: c.env.CLAUDE_TEST, timeout: 10000, maxRetries: 0 }).messages.create({ model: 'claude-haiku-5-5', max_tokens: 500, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Say OK' }] }); } catch (e) {
-    if (e instanceof Anthropic.AuthenticationError) throw new HttpError(400, 'Claude does not accept that key. Copy it again.');
-    throw new HttpError(400, e instanceof Anthropic.APIError && /credit/i.test(e.message) ? 'The key works, but the Claude account has no credit yet. Add credit, then save again.' : 'Claude did not answer. Try again in a minute.');
-  }
-  await c.env.DB.batch([stmt(c.env, `INSERT INTO settings (key, value) VALUES ('_claude', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, k), audit(c, 'Saved a Claude key', '')]);
-  return { claude: true };
 }

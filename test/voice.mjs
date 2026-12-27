@@ -11,7 +11,7 @@ await ctx.addInitScript(() => {
   Object.defineProperty(window, 'speechSynthesis', { value: { cancel() {}, getVoices: () => [], speak(u) { window.spoken.push(u.text); setTimeout(() => u.onend(), 30); } } });
 });
 const p = await ctx.newPage(); p.setDefaultTimeout(8000);
-const errors = []; p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/40[0-9]/.test(m.text())) errors.push(m.text()); });
+const errors = []; p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/40[0-9]|503/.test(m.text())) errors.push(m.text()); });
 const api = (method, path, data) => p.evaluate(async ([m, u, d]) => { const r = await fetch('/api/' + u, { method: m, headers: { 'Content-Type': 'application/json' }, body: d && JSON.stringify(d) }); const j = await r.json(); if (!r.ok) throw new Error(u + ': ' + JSON.stringify(j)); return j; }, [method, path, data]);
 const say = p.locator('.assistant .say'), says = async (re) => { try { await p.waitForFunction(([s]) => new RegExp(s, 'i').test(document.querySelector('.assistant .say')?.textContent ?? ''), [re.source]); } catch { throw new Error(`Wanted ${re}, got: ${await say.textContent()}`); } };
 const hear = async (t) => { await p.waitForFunction(() => window.ears.length > 0); await p.evaluate((x) => window.hear(x), t); };
@@ -52,6 +52,9 @@ try {
   await p.route('**/api/assistant', (r) => r.fulfill({ json: { action: 'add_expense', amount: 2500, text: 'petrol' } }));
   await speak('we spent two thousand five hundred on petrol'); await says(/Save an expense of 2,500 rupees for Petrol/); await hear('yes'); await says(/^Saved/); assert.equal((await api('GET', 'expenses'))[0].amount_cents, 250000); ok('an unusual sentence works through AI, also only after a yes');
 
+  await p.unroute('**/api/assistant'); await p.route('**/api/assistant', (r) => r.fulfill({ status: 503, json: { error: "Today's free AI is used up, so I only understand simple words now" } }));
+  await speak('kindly tell me something unusual'); await says(/free AI is used up/); await speak('open bills'); await says(/Opening bills/); ok('without AI it says so, and simple sentences still work');
+
   // hands-free
   await p.getByText('Keep listening for').click(); await p.waitForFunction(() => window.ears.at(-1)?.continuous);
   const before = p.url(); await p.waitForTimeout(8500); await hear('open settings'); await p.waitForTimeout(300); assert.equal(p.url(), before);
@@ -59,7 +62,7 @@ try {
   await p.getByLabel('Type to the assistant').fill('open stock'); await p.keyboard.press('Enter'); await says(/Opening stock/); ok('typing works too');
   await p.getByRole('button', { name: 'Close', exact: true }).click(); await p.waitForTimeout(200); assert.equal(await p.evaluate(() => window.ears.length), 0); ok('closing it stops the microphone');
 
-  await p.goto(base + '/settings?tab=voice'); await p.getByRole('tab', { name: 'Voice assistant' }).click(); await p.getByText('Better understanding').waitFor(); await p.screenshot({ path: out + '/settings.png' });
+  await p.goto(base + '/settings?tab=voice'); await p.getByRole('tab', { name: 'Voice assistant' }).click(); await p.getByText('It is free.').waitFor(); await p.screenshot({ path: out + '/settings.png' });
   await p.setViewportSize({ width: 390, height: 780 }); await p.goto(base); await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await p.locator('.assistant').waitFor(); await p.screenshot({ path: out + '/phone.png' });
 
   assert.deepEqual(errors, []); console.log('ALL VOICE CHECKS PASSED');
