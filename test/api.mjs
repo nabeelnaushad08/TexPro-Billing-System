@@ -168,6 +168,14 @@ const dd = await stores.ok('GET', 'dashboard'); for (const x of ['sales', 'got',
 assert((await acc.ok('GET', `reports?from=${T}&to=${T}`)).byProduct.every((x) => !('profit' in x) && !('cost' in x)));
 step('each kind of login reaches only its own work, by address as well as on screen');
 
+const td = await taker.ok('GET', 'dashboard'), od = await a.ok('GET', 'dashboard'), ld = await del.ok('GET', 'dashboard'), n = (d, l) => d.done.today.find((x) => x.label === l)?.n;
+assert(dd.queue.some((x) => x.id === id2)); assert.equal(dd.following, null); assert(!('team' in dd) && !('days' in dd)); assert(dd.news.some((x) => x.who === 'orders' && x.link === '/orders/' + id2)); assert(dd.news.every((x) => !/bill|payment/.test(x.did)));
+assert.equal(n(td, 'Orders taken'), 1); assert(td.following.some((x) => x.id === id2)); assert(td.news.every((x) => x.who !== 'orders')); assert.equal(td.done.days.length, 7); assert.equal(td.done.days[6].day, T); assert.equal(td.done.days[6].n, td.done.today.reduce((x, y) => x + y.n, 0));
+assert.equal(n(dd, 'Orders checked'), 1);
+assert.equal(od.team.find((x) => x.id === taker.uid).today, 1); assert(od.sales.today > 0 && od.team.length >= 5);
+assert.deepEqual([ld.queue, ld.news, ld.alerts, ld.orders], [[], [], [], null]); assert(Math.abs(od.now - Date.now()) < 6e4);
+step('each dashboard shows that person’s own work and nothing they may not see');
+
 await acc.no(403, 'GET', 'stock'); await a.ok('PUT', `users/${acc.uid}`, { name: 'accounts', role: 'accounts', changes: { 'stock.view': 1, 'payments.view': 0 } }); // takes effect at once
 await acc.ok('GET', 'stock'); await acc.no(403, 'PUT', `payments/${uid()}`, pay({ method: 'cash', amount_cents: 1 }));
 assert((await acc.ok('GET', 'payments')).every((x) => x.direction === 'out'));
@@ -309,7 +317,12 @@ step('costs can be filled in and corrected; returns, months and cancelled bills 
   assert.equal((await s.ok('GET', 'payments?method=cheque')).every((p) => p.method === 'cheque'), true);
   assert.match((await a.ok('GET', 'activity?q=cheque%20marked'))[0].detail, /123456/);
   await s.ok('PUT', `customers/${B}`, { ...custBody, name: 'Shop B', phone: '077' }); await few.no(403, 'GET', `activity?ref=${B}`); assert.match((await a.ok('GET', `activity?ref=${B}`))[0].detail, /Phone nothing to 077/);
-  step('phone numbers, print copies, cheque register and what-changed history');
+  // changed bills and cheques count on the dashboards, for the one who did them and as news for others
+  const q = uid(); await s.ok('PUT', `payments/${q}`, pay({ customer_id: B, method: 'cheque', amount_cents: 700, cheque_no: '777001', bank: 'X', cheque_date: T }));
+  for (const status of ['deposited', 'bounced']) await s.ok('POST', `payments/${q}/cheque`, { status });
+  const mine = (await s.ok('GET', 'dashboard')).done.today.map((x) => x.label); assert(mine.includes('Bills changed') && mine.includes('Cheques banked'), mine.join());
+  assert((await a.ok('GET', 'dashboard')).news.some((x) => x.did === 'marked a cheque as returned'));
+  step('phone numbers, print copies, cheque register, what-changed history and dashboards');
 }
 
 await s.ok('POST', 'password', { old: K2, key: K }); await s.no(403, 'POST', 'password', { old: K2, key: K });

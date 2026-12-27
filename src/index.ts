@@ -7,6 +7,7 @@ import * as inv from './invoices';
 import * as mon from './money';
 import * as profit from './profit';
 import * as push from './push';
+import { dashboard } from './dashboard';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
 // Every address says who may use it: 'any' signed-in person, only the 'owner', or people with (one of) the permissions named.
@@ -49,7 +50,7 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['PUT', `expenses/${ID}`, 'expenses.edit', mon.saveExpense],
   ['POST', `expenses/${ID}/void`, 'payments.remove', (c) => mon.voidRow(c, 'expenses')],
   ['GET', 'alerts', 'any', (c) => mon.alerts(c.env, c.user)],
-  ['GET', 'dashboard', 'any', mon.dashboard],
+  ['GET', 'dashboard', 'any', dashboard],
   ['GET', 'reports', 'reports.view', mon.report],
   ['GET', 'reports/profit', 'costs.view', profit.profitReport],
   ['POST', 'reports/costs', 'costs.view', profit.fillCosts],
@@ -111,7 +112,9 @@ export default {
     res.headers.set('x-content-type-options', 'nosniff');
     return res;
   },
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(push.morning(env));
+  async scheduled(event, env, ctx) {
+    // 8:00 brings the day's work. 14:00 only reminds people whose urgent work is still waiting.
+    if (event.cron === '30 2 * * *') ctx.waitUntil(push.remind(env, false));
+    if (event.cron === '30 8 * * *') ctx.waitUntil(push.remind(env, true));
   },
 } satisfies ExportedHandler<AppEnv>;
