@@ -11,7 +11,7 @@ p.setDefaultTimeout(8000);
 const opened = []; await ctx.route((u) => u.origin !== base, (r) => { opened.push(r.request().url()); return r.fulfill({ contentType: 'text/html', body: 'WhatsApp' }); });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/40[0-9]/.test(m.text())) errors.push(m.text()); }); p.on('dialog', (d) => d.accept());
 let n = 0; const shot = async (name, full = true, q = p) => { await q.waitForTimeout(250); await q.screenshot({ path: `${out}/${String(++n).padStart(2, '0')}-${name}.png`, fullPage: full }); };
-const btn = (name, exact = true) => p.getByRole('button', { name, exact }), box = (name) => p.getByLabel(name, { exact: true }), go = async (path) => { await p.goto(base + path); await p.locator('h1').first().waitFor(); }, tab = (name) => p.getByRole('tab', { name }).click();
+const btn = (name, exact = true) => p.getByRole('button', { name, exact }), box = (name) => p.getByLabel(name).first(), go = async (path) => { await p.goto(base + path); await p.locator('h1').first().waitFor(); }, tab = (name) => p.getByRole('tab', { name }).click();
 const width = async (what) => { const w = await p.evaluate(() => document.documentElement.scrollWidth); assert(w <= 390, `${what} is ${w} wide on a phone`); };
 try {
   await p.goto(base); await box('Set-up code').fill('test-code'); await box('Your name').fill('Test Owner'); await p.getByLabel('Username').fill('tester');

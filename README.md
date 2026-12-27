@@ -24,6 +24,10 @@ Rules worth keeping:
 - A sale whose cost is not known is left out of the profit and reported as missing, never counted as profit.
 - Bills and payments are cancelled, never deleted.
 - Balances are worked out from the bills and payments each time, not stored.
+- Campaign messages are marked as sending before they go. One that may already have gone is reported, never sent again.
+- A person who presses Stop gets no campaign on any channel. Only that person can undo it.
+- Cost prices go out only after a clear yes by someone with `costs.view`, once, as a private link that closes after 14 days. They are never written in the message.
+- WhatsApp is sent only through Meta's official service, or by hand from the person's own WhatsApp. Tools that drive a normal account get numbers banned.
 
 ## Run locally
 
@@ -40,6 +44,9 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
     npm test                          the arithmetic
     npm run test:api                  the server rules, on a throwaway database
     npm run test:ui                   the real screens, in the installed Chrome
+    npm run test:campaigns            campaigns, with pretend mail and WhatsApp services
     npm run deploy                    checks, builds, updates the live database and goes live
 
 Pushing to GitHub does not deploy. The first owner sign-in needs the `SETUP_CODE` secret (`npx wrangler secret put SETUP_CODE`), which stops working once an owner exists.
+
+Campaigns need one more secret, `CAMPAIGN_KEY`, a long random value that locks the saved email and WhatsApp keys. If it is lost or changed, connect both again under Campaigns, Connections. Those keys and the campaign pictures are not in the backup file. `TEST_SMTP` and `TEST_GRAPH` belong only on test servers.
