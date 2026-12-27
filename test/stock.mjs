@@ -93,6 +93,16 @@ assert.equal((await a.ok('GET', 'backup')).tables.return_items.find((x) => x.pay
 await a.ok('PUT', `payments/${uid()}`, { direction: 'out', supplier_id: sup, date: T, method: 'return', notes: '', amount_cents: 70000, items: [it(10, 70000)] }); assert.equal(await of(W), 160);
 step('returned goods go back on the shelf, damaged ones do not, and goods sent back to a supplier leave');
 
+// goods brought by a delivery person wait until the office takes them in, and are counted once
+const bo = uid(), bs = { ...sh, id: uid(), cells: [{ r: 'white', c: '32', o: 24, s: null }] }, bbuy = { kind: 'supplier', supplier_id: sup, date: T, notes: '', sheets: [bs] }; let bp = await a.ok('PUT', `orders/${bo}`, { ...bbuy, status: 'sent' });
+const trip = async (x, items = []) => { const t = uid(); let d = await a.ok('PUT', `deliveries/${t}`, { place: 'Test Place', address: '', contact: '', phone: '', phone2: '', parcels: '', notes: '', due_date: null, works_for: 'company', carrier_name: 'Rider', carrier_phone: '', assignee_id: null, ...x }); for (const i of items) d = await a.ok('POST', `deliveries/${t}/items`, { id: uid(), ...i }); return a.ok('POST', `deliveries/${t}/step`, { to: 'done', version: d.version }); };
+const waits = async () => { const x = await a.ok('GET', 'stock/open'); return [x.pickups.map((y) => y.order_id), x.brought.map((y) => y.notes)]; }, told = async () => (await a.ok('GET', 'alerts')).filter((x) => /^(Take in the goods|Record the return)/.test(x.text)).length;
+await trip({ kind: 'collect', supplier_id: sup, order_id: bo }); assert.equal(await of(W), 160); assert.deepEqual(await waits(), [[bo], []]); assert.equal(await told(), 1);
+bs.cells[0].s = 24; bp = await a.ok('GET', `orders/${bo}`); await a.ok('PUT', `orders/${bo}`, { ...bbuy, status: 'received', version: bp.version }); assert.equal(await of(W), 184); assert.deepEqual(await waits(), [[], []]);
+await trip({ kind: 'deliver', customer_id: shop }, [{ kind: 'return', notes: '6 white 32' }]); assert.equal(await of(W), 184); assert.deepEqual(await waits(), [[], ['6 white 32']]); assert.equal(await told(), 1);
+await a.ok('PUT', `payments/${uid()}`, ret({ amount_cents: 60000, items: [it(6, 60000)] })); assert.equal(await of(W), 190); assert.deepEqual(await waits(), [[], []]); assert.equal(await told(), 0);
+step('collected goods and returns are announced until the office takes them in, and counted once');
+
 // low, finished, below zero, and sizes that cannot vanish
 await counted('apsara', [['white', '34', 0, 66]], { reason: 'Lost or stolen' }); let al = (await a.ok('GET', 'alerts')).filter((x) => x.kind === 'stock'); assert.match(al[0].detail, /1 size at or under the low level, 1 of them finished/);
 await a.ok('PUT', `invoices/${uid()}`, bill([line(3, { boxes: [w(3, '34')] })])); al = (await a.ok('GET', 'alerts')).filter((x) => x.kind === 'stock'); assert.deepEqual(al.map((x) => x.text), ['Count Apsara again']);
