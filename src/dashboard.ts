@@ -9,15 +9,16 @@ import { type Perm, type Role } from '../shared/access';
 
 /** Finished pieces of work, by the words written in the history. Add an entry here to make new work count on the dashboards. */
 export const WORK: Record<string, string> = {
-  'Made order': 'Orders taken', 'Order marked checked': 'Orders checked', 'Made bill': 'Bills made', 'Received payment': 'Payments received',
-  'Cheque marked deposited': 'Cheques banked', 'Order marked delivered': 'Deliveries done', 'Delivery finished': 'Deliveries done', 'Order marked received': 'Goods received', 'Counted stock': 'Stock counts',
+  'Made order': 'Orders taken', 'Order marked checked': 'Orders checked', 'Made bill': 'Bills made', 'Changed bill': 'Bills changed', 'Received payment': 'Payments received',
+  'Cheque marked banked': 'Cheques banked', 'Cheque marked deposited': 'Cheques banked', // the second is how it was written at first
+  'Order marked delivered': 'Deliveries done', 'Delivery finished': 'Deliveries done', 'Order marked received': 'Goods received', 'Counted stock': 'Stock counts',
 };
 /** What others did that this person should hear about, and who hears it. */
 const NEWS: Record<string, [string, Perm[]]> = {
   'Made order': ['took an order', ['orders.check', 'orders.cancel']], 'Changed order': ['changed an order', ['orders.check', 'orders.cancel']], 'Order marked checked': ['finished checking', ['bills.edit', 'orders.edit']],
   'Order marked delivered': ['delivered', ['orders.view']], 'Order marked cancelled': ['cancelled an order', ['orders.view']], 'Reopened order': ['reopened an order', ['orders.view']], 'Order marked received': ['received goods', ['stock.view', 'buying.view']],
   'Made bill': ['made a bill', ['bills.view']], 'Changed bill': ['changed a bill', ['bills.view']], 'Cancelled bill': ['cancelled a bill', ['bills.view']],
-  'Received payment': ['received a payment', ['payments.view']], 'Cheque marked bounced': ['marked a cheque as returned', ['payments.view']], 'Removed payment': ['removed a payment', ['payments.view']],
+  'Received payment': ['received a payment', ['payments.view']], 'Cheque marked returned': ['marked a cheque as returned', ['payments.view']], 'Cheque marked bounced': ['marked a cheque as returned', ['payments.view']], 'Removed payment': ['removed a payment', ['payments.view']],
   'Counted stock': ['counted stock', ['stock.view']],
   'Delivery finished': ['finished a delivery', ['deliveries.assign', 'orders.view']], 'Delivery could not be finished': ['could not finish a delivery', ['deliveries.assign']], 'Delivery declined': ['cannot take a delivery', ['deliveries.assign']],
 };

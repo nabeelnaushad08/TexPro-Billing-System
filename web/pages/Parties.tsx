@@ -19,7 +19,7 @@ function PartyFields({ p, up }: { p: Party; up: (c: any) => void }) {
     <div className="f" role="group" aria-label="Exact place"><b className="small">Exact place on the map</b><PlacePicker v={p.lat === null || p.lng === null ? null : { lat: p.lat, lng: p.lng }} set={(x) => up({ lat: x?.lat ?? null, lng: x?.lng ?? null })} address={p.address} place={p.name} /></div>
   </>;
 }
-function CustomerForm({ start, done }: { start: Customer; done: () => void }) {
+export function CustomerForm({ start, done }: { start: Customer; done: () => void }) {
   const { boot, reload, can } = useStore(), [c, set] = useState(start), up = (x: Partial<Customer>) => set({ ...c, ...x });
   return <div className="stack">
     <div className="cols"><F label="Shop or customer name"><Text v={c.name} set={(name) => up({ name })} autoFocus /></F><F label="Town"><Text v={c.town} set={(town) => up({ town })} /></F></div><PartyFields p={c} up={up} />

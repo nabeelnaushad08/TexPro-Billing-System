@@ -1,5 +1,5 @@
 // Starts a throwaway server with an empty database, runs one test file against it, then stops it.
-// The port is random so several people (or copies of the code) can test at once.
+// The port is random so several people (or copies of the code) can test at once. TEST_PORT picks one.
 // node test/run.mjs api        node test/run.mjs ui <folder for pictures>
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
