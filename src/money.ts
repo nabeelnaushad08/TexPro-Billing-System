@@ -115,8 +115,8 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     if (late.length) out.push({ need: ['customers.money'], kind: 'overdue', level: 'soon', link: `/customers/${cid}`, amount: late.reduce((a, b) => a + b.total - l.paid.get(b.id)!, 0), text: `Collect from ${name.get(cid)}`, detail: `${late.length} ${late.length === 1 ? 'bill' : 'bills'} past the due date` });
   }
   for (const p of low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${p.n} ${p.n === 1 ? 'size' : 'sizes'} at or under the low level` });
-  for (const h of hand) out.push({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });
-  for (const h of stuck) out.push({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `${h.name} needs you`, detail: h.problem });
+  for (const h of hand) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });
+  for (const h of stuck) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `${h.name} needs you`, detail: h.problem });
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'now' ? -1 : 1));
 }
 

@@ -6,6 +6,7 @@ import { type MailBox, type WaBox, unlock } from './vault';
 import { type Mail, MailError, Smtp, compose } from './smtp';
 import { WaError, advanceTemplate, pendingTemplates, sendTemplate } from './whatsapp';
 import { mailBody } from './page';
+import { remind } from './push';
 import { type Audience, type PriceTable, cleanEmail, cleanPhone, nextTime, personal, priceTables } from '../shared/campaign';
 import { today, addDays } from '../shared/calc';
 import type { Company } from '../shared/types';
@@ -57,7 +58,9 @@ async function begin(env: AppEnv, c: any, now: number) {
       ...(problem ? [] : [stmt(env, `INSERT INTO campaign_runs (id, campaign_id, at, status, content, wa_template) VALUES (?,?,?,'sending',?,?)`, run, c.id, now, JSON.stringify(body), c.whatsapp && !c.by_hand ? c.wa_template : null)]),
       ...chunks.map((x) => stmt(env, `INSERT INTO campaign_sends (id, run_id, channel, person, name, address, status) SELECT json_extract(value,'$[0]'), ?1, json_extract(value,'$[1]'), json_extract(value,'$[2]'), json_extract(value,'$[3]'), json_extract(value,'$[4]'), json_extract(value,'$[5]') FROM json_each(?2)`, run, JSON.stringify(x))),
     ]);
-  } catch (e) { if (!(e instanceof HttpError && e.status === 409)) throw e; }
+  } catch (e) { if (e instanceof HttpError && e.status === 409) return; throw e; }
+  // Messages to send by hand are of no use until somebody knows about them.
+  if (c.by_hand && c.whatsapp && !problem) await remind(env, true, 'campaign');
 }
 
 /** Takes the next few waiting messages. Those who asked to stop since the campaign began are left out here. */
