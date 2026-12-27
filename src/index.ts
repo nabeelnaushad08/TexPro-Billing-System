@@ -4,6 +4,7 @@ import * as cat from './catalog';
 import * as ord from './orders';
 import * as inv from './invoices';
 import * as mon from './money';
+import * as profit from './profit';
 import * as push from './push';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
@@ -46,6 +47,10 @@ const routes: [string, RegExp, Handler][] = ([
   ['GET', 'alerts', (c) => mon.alerts(c.env)],
   ['GET', 'dashboard', mon.dashboard],
   ['GET', 'reports', mon.report],
+  ['GET', 'reports/profit', profit.profitReport],
+  ['POST', 'reports/costs', profit.fillCosts],
+  ['GET', `invoices/${ID}/costs`, profit.invoiceCosts],
+  ['POST', `invoices/${ID}/costs`, profit.saveInvoiceCosts],
   ['GET', 'search', cat.search],
   ['GET', 'activity', cat.activity],
   ['GET', 'backup', cat.backup],

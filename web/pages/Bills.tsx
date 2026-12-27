@@ -10,6 +10,7 @@ import { A, Loading, nav, unsaved, useLoad, useStore, useUnsaved } from '../stor
 import { Badge, billState, Check, Combo, CustomerPick, Do, F, Icon, isBad, Modal, MoneyIn, PercentIn, QtyIn, Seg, Text } from '../ui';
 import { ChequeBadge, History, PaymentForm } from './Money';
 import { CustomerForm } from './Parties';
+import { BillProfit } from './Profit';
 
 export function BillList() {
   const l = useLoad<any[]>('invoices'), [find, setFind] = useState(''), [show, setShow] = useState('all'), now = today();
@@ -47,6 +48,7 @@ function BillView({ i, l }: { i: BillData; l: { reload: () => void; set: (d: Bil
         <div className="row" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}><span style={{ flex: 1 }}>{i.customer_balance < 0 ? 'Customer has paid ahead' : 'Customer owes in all'}</span><b>{formatMoney(Math.abs(i.customer_balance))}</b></div>
         {i.discount_cents > 0 && <p className="small muted">Discount given: Rs {formatMoney(i.discount_cents)}{i.discount_show === 'hidden' && '. Not shown on the bill: the printed rates are already reduced.'}</p>}
         {i.order_id && <A to={'/orders/' + i.order_id}>Order {i.order_number}</A>}</div></section>
+        {!i.void && <BillProfit id={id} />}
         {!!log.data?.length && <section className="panel"><h2>History</h2><History rows={log.data} /></section>}
         {!!olds.data?.length && <section className="panel"><h2>Before it was changed</h2><p className="small muted" style={{ marginBottom: 10 }}>Every earlier version of this bill is kept.</p><div className="stack small">{olds.data.map((v) => <div key={v.version} className="row"><span style={{ flex: 1 }}>{v.number}, {v.data.customer.name}, Rs {formatMoney(v.data.total_cents)}<br /><span className="muted">until {new Date(v.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}, changed by {v.user_name}</span></span><button className="btn sm" onClick={() => setSeen(v)}>See it</button></div>)}</div></section>}</div></div>
     {seen && <OldVersion v={seen} close={() => setSeen(null)} />}

@@ -7,6 +7,9 @@ function mulDiv(a: number, b: number, d: number): number {
   return Number((BigInt(a) * BigInt(b) * 2n + BigInt(d)) / (2n * BigInt(d)));
 }
 
+/** What one piece really costs: the supplier's price less the supplier's discount, in hundredths of a percent. */
+export const netCost = (list: number | null, discountBp: number) => (list === null ? null : mulDiv(list, 10000 - discountBp, 10000));
+
 /**
  * Reads what a person writes in a box, in the sheet's unit, as pieces. 5.5 dozen = 66, "5+3" = 5 dozen and 3 pieces.
  * Returns null for an empty box and NaN for something that is not a whole number of pieces.
