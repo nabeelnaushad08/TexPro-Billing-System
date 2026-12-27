@@ -4,10 +4,11 @@ import { addDays, daysBetween, formatMoney, niceDate, today } from '../shared/ca
 import { customerLedgers, supplierLedgers } from './ledger';
 import type { Alert } from '../shared/types';
 
+/** ?method=cheque gives every cheque ever, so an old one never drops off the list. */
 export const listPayments = (c: Ctx) => all(c.env, `
   SELECT p.*, coalesce(c.name, s.name) party_name, i.number invoice_number FROM payments p
   LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN invoices i ON i.id = p.invoice_id
-  ORDER BY p.date DESC, p.created_at DESC LIMIT 3000`);
+  ${c.url.searchParams.get('method') === 'cheque' ? `WHERE p.method = 'cheque'` : ''} ORDER BY p.date DESC, p.created_at DESC LIMIT ${c.url.searchParams.get('method') === 'cheque' ? 50000 : 3000}`);
 
 export async function savePayment(c: Ctx) {
   const b = c.body, pid = id(c.params[0]), dir = oneOf(b.direction, ['in', 'out'] as const, 'Direction');
@@ -22,21 +23,25 @@ export async function savePayment(c: Ctx) {
       cheque ? str(b.cheque_no, 'Cheque number', 40, true) : null, cheque || method === 'bank' ? str(b.bank, 'Bank', 80) : null, cheque ? date(b.cheque_date, 'Cheque date') : null,
       cheque ? 'in_hand' : null, cheque ? date(b.date, 'Date') : null, str(b.notes, 'Notes', 500), c.user.id),
     bump(c.env, key),
-    audit(c, dir === 'in' ? 'Received payment' : 'Paid supplier', formatMoney(amount), pid),
+    audit(c, dir === 'in' ? 'Received payment' : 'Paid supplier', formatMoney(amount) + (cheque ? `, cheque ${b.cheque_no} dated ${niceDate(b.cheque_date as string)}` : ''), pid),
   ]);
   return one(c.env, 'SELECT * FROM payments WHERE id = ?', pid);
 }
 export async function voidPayment(c: Ctx) {
   ownerOnly(c);
   const pid = id(c.params[0]);
-  await save(c.env, [stmt(c.env, 'UPDATE payments SET void = 1 WHERE id = ?', pid), audit(c, 'Removed payment', str(c.body.reason, 'Reason', 300), pid)]);
+  const p = await one(c.env, 'SELECT number, amount_cents, cheque_no FROM payments WHERE id = ?', pid);
+  if (!p) throw new HttpError(404, 'Payment not found');
+  await save(c.env, [stmt(c.env, 'UPDATE payments SET void = 1 WHERE id = ?', pid), audit(c, 'Removed payment', [`${p.number}, ${formatMoney(p.amount_cents)}`, p.cheque_no && `cheque ${p.cheque_no}`, str(c.body.reason, 'Reason', 300)].filter(Boolean).join(', '), pid)]);
   return { ok: true };
 }
+const CHEQUE: Record<string, string> = { in_hand: 'in hand', deposited: 'banked', cleared: 'passed', bounced: 'returned' };
 export async function chequeStatus(c: Ctx) {
   const pid = id(c.params[0]), to = oneOf(c.body.status, ['in_hand', 'deposited', 'cleared', 'bounced'] as const, 'Status');
+  const p = await one(c.env, 'SELECT cheque_no, amount_cents, cheque_status FROM payments WHERE id = ?', pid);
   const r = await c.env.DB.batch([
     stmt(c.env, `UPDATE payments SET cheque_status = ?, status_date = ? WHERE id = ? AND method = 'cheque' AND void = 0`, to, today(), pid),
-    audit(c, 'Cheque marked ' + to.replace('_', ' '), '', pid),
+    audit(c, 'Cheque marked ' + CHEQUE[to], p ? `Cheque ${p.cheque_no}, ${formatMoney(p.amount_cents)}, was ${CHEQUE[p.cheque_status]}` : '', pid),
   ]);
   if (!r[0].meta.changes) throw new HttpError(404, 'Cheque not found');
   return { ok: true };

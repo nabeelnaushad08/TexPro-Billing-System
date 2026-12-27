@@ -1,8 +1,8 @@
 // Settings, products (order sheets), prices, customers and suppliers.
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, flag, id, int, one, oneOf, optId, ownerOnly, save, stmt, str } from './lib';
-import type { Layout, Product } from '../shared/types';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, changes, flag, id, int, one, oneOf, optId, ownerOnly, save, stmt, str } from './lib';
+import type { CompanyPart, Layout, Product } from '../shared/types';
 import { customerLedgers, supplierLedgers } from './ledger';
-import { today } from '../shared/calc';
+import { companyOf, formatMoney, formatPercent, today } from '../shared/calc';
 
 export async function products(env: AppEnv): Promise<Product[]> {
   const [ps, prices] = await Promise.all([
@@ -24,6 +24,7 @@ export async function bootstrap(c: Ctx) {
     all(c.env, 'SELECT * FROM suppliers ORDER BY name COLLATE NOCASE'),
   ]);
   const s = Object.fromEntries(settings.map((x) => [x.key, JSON.parse(x.value)]));
+  s.company = companyOf(s.company);
   if (c.user.role !== 'owner') for (const p of prods) for (const x of p.prices) x.cost = null;
   return { user: c.user, ...s, billTypes, counters, products: prods, customers, suppliers };
 }
@@ -33,8 +34,11 @@ export async function saveSettings(c: Ctx) {
   const b = c.body as any, list = [];
   const put = (k: string, v: unknown) => list.push(stmt(c.env, 'INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v)));
   if (b.company) {
-    const o: Record<string, string> = {};
-    for (const k of ['name', 'address', 'phone', 'email', 'reg', 'bank', 'footer']) o[k] = str(b.company[k], k, 500);
+    const o: Record<string, unknown> = {
+      phones: arr(b.company.phones, 'Phone numbers', 10).map((p) => ({ name: str(p.name, 'Whose number', 40), number: str(p.number, 'Phone number', 40, true), show: !!p.show })),
+      hide: arr(b.company.hide, 'What to print', 10).map((x) => oneOf(x, ['logo', 'address', 'email', 'reg', 'bank', 'footer'] as const satisfies readonly CompanyPart[], 'What to print')),
+    };
+    for (const k of ['name', 'address', 'email', 'reg', 'bank', 'footer']) o[k] = str(b.company[k], k, 500);
     put('company', o);
   }
   if (b.units) {
@@ -46,6 +50,7 @@ export async function saveSettings(c: Ctx) {
     put('prefs', {
       chequeDays: int(b.prefs.chequeDays, 'Reminder days', 0, 60), countryCode: str(b.prefs.countryCode, 'Country code', 4).replace(/\D/g, ''),
       billPaper: oneOf(b.prefs.billPaper, ['A4', 'A5', '80', '58'] as const, 'Paper'),
+      copiesOn: !!b.prefs.copiesOn, copies: int(b.prefs.copies ?? 2, 'Copies', 2, 5),
       categories: arr(b.prefs.categories, 'Categories', 50).map((x) => str(x, 'Category', 60, true)),
     });
   }
@@ -110,19 +115,24 @@ const PARTY = ['name', 'contact', 'phone', 'whatsapp', 'email', 'address', 'open
 const upsert = (table: string, cols: string[]) =>
   `INSERT INTO ${table} (id, ${cols.join(', ')}) VALUES (?${',?'.repeat(cols.length)}) ON CONFLICT (id) DO UPDATE SET ${cols.map((x) => `${x} = excluded.${x}`).join(', ')}`;
 
+const PARTS = { name: ['Name'], contact: ['Contact person'], phone: ['Phone'], whatsapp: ['WhatsApp'], email: ['Email'], address: ['Address'], opening_cents: ['Already owed', formatMoney], notes: ['Notes'] } as Record<string, [string, ((v: any) => string)?]>;
+/** What to write in the history when someone's details are saved. */
+const partyAudit = (c: Ctx, what: string, old: any, ref: string, parts = PARTS) =>
+  audit(c, `${old ? 'Changed' : 'Added'} ${what}`, old ? [c.body.name, changes(old, c.body, parts)].filter(Boolean).join(': ').slice(0, 1000) : String(c.body.name), ref);
+
 export async function saveCustomer(c: Ctx) {
-  const b = c.body, cid = id(c.params[0]);
+  const b = c.body, cid = id(c.params[0]), old = await one(c.env, 'SELECT * FROM customers WHERE id = ?', cid);
   await save(c.env, [
     stmt(c.env, upsert('customers', [...PARTY, 'town', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']), cid, ...party(b),
       str(b.town, 'Town', 80), int(b.discount_bp, 'Discount', 0, 10000), oneOf(b.discount_show, ['full', 'amount', 'hidden'] as const, 'Discount display'),
       optId(b.bill_type, 'Bill type'), int(b.credit_days, 'Credit days', 0, 3650), int(b.credit_limit_cents, 'Credit limit')),
-    audit(c, 'Saved customer', String(b.name), cid),
+    partyAudit(c, 'customer', old, cid, { ...PARTS, town: ['Town'], discount_bp: ['Discount', (v) => formatPercent(v) + '%'], credit_days: ['Days to pay'], credit_limit_cents: ['Credit limit', formatMoney] }),
   ]);
   return { ok: true };
 }
 export async function saveSupplier(c: Ctx) {
-  const sid = id(c.params[0]);
-  await save(c.env, [stmt(c.env, upsert('suppliers', PARTY), sid, ...party(c.body)), audit(c, 'Saved supplier', String(c.body.name), sid)]);
+  const sid = id(c.params[0]), old = await one(c.env, 'SELECT * FROM suppliers WHERE id = ?', sid);
+  await save(c.env, [stmt(c.env, upsert('suppliers', PARTY), sid, ...party(c.body)), partyAudit(c, 'supplier', old, sid)]);
   return { ok: true };
 }
 export async function saveCustomerPrices(c: Ctx) {
@@ -183,12 +193,13 @@ export async function activity(c: Ctx) {
   const ref = c.url.searchParams.get('ref');
   if (ref) return all(c.env, 'SELECT * FROM audit WHERE ref_id = ? ORDER BY id DESC LIMIT 50', ref);
   ownerOnly(c);
-  return all(c.env, 'SELECT * FROM audit ORDER BY id DESC LIMIT 200');
+  const q = `%${str(c.url.searchParams.get('q'), 'Search', 60).replace(/[\\%_]/g, '\\$&')}%`, before = Number(c.url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
+  return all(c.env, `SELECT * FROM audit WHERE id < ?1 AND (user_name || ' ' || action || ' ' || detail) LIKE ?2 ESCAPE '\\' ORDER BY id DESC LIMIT 200`, before, q);
 }
 export async function backup(c: Ctx) {
   ownerOnly(c);
   const tables = ['settings', 'counters', 'bill_types', 'suppliers', 'customers', 'products', 'prices', 'customer_prices', 'orders', 'order_sheets', 'order_cells',
-    'invoices', 'invoice_lines', 'invoice_sheets', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'audit'];
+    'invoices', 'invoice_lines', 'invoice_sheets', 'invoice_versions', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'audit'];
   const res = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''}`)));
   await audit(c, 'Downloaded a backup', '').run();
   return { made: new Date().toISOString(), tables: Object.fromEntries(tables.map((t, i) => [t, res[i].results])) };
@@ -199,7 +210,8 @@ export async function search(c: Ctx) {
   const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
   return all(c.env, `
     SELECT * FROM (SELECT 'customer' kind, id, name title, town || CASE WHEN phone <> '' THEN '  ' || phone ELSE '' END detail FROM customers WHERE name LIKE ?1 ESCAPE '\\' OR phone LIKE ?1 ESCAPE '\\' OR town LIKE ?1 ESCAPE '\\' LIMIT 6)
-    UNION ALL SELECT * FROM (SELECT 'bill', i.id, i.number, c.name || CASE WHEN i.void THEN '  cancelled' ELSE '' END FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.number LIKE ?1 ESCAPE '\\' ORDER BY i.date DESC LIMIT 6)
+    UNION ALL SELECT * FROM (SELECT 'bill', i.id, i.number, c.name || CASE WHEN i.void THEN '  cancelled' ELSE '' END || CASE WHEN i.number NOT LIKE ?1 ESCAPE '\\' THEN '  had this number before' ELSE '' END FROM invoices i JOIN customers c ON c.id = i.customer_id
+      WHERE i.number LIKE ?1 ESCAPE '\\' OR i.id IN (SELECT invoice_id FROM invoice_versions WHERE number LIKE ?1 ESCAPE '\\') ORDER BY i.date DESC LIMIT 6)
     UNION ALL SELECT * FROM (SELECT 'order', o.id, o.number, coalesce(c.name, s.name) FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.number LIKE ?1 ESCAPE '\\' ORDER BY o.date DESC LIMIT 6)
     UNION ALL SELECT * FROM (SELECT 'cheque', p.id, 'Cheque ' || p.cheque_no, coalesce(c.name, s.name) FROM payments p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.cheque_no LIKE ?1 ESCAPE '\\' AND p.void = 0 LIMIT 6)
     UNION ALL SELECT * FROM (SELECT 'supplier', id, name, phone FROM suppliers WHERE name LIKE ?1 ESCAPE '\\' LIMIT 4)`, like);

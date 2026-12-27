@@ -137,6 +137,86 @@ assert(!back.tables.users && !JSON.stringify(back.tables.settings).includes('jwk
 await a.no(400, 'POST', 'push', { endpoint: 'https://evil.example/x' });
 step('reports add up; backup leaves out passwords and keys');
 
+// editing a finished bill
+{
+  const stock = async () => Object.fromEntries((await s.ok('GET', 'stock')).map((x) => [`${x.product_id}|${x.r}|${x.c}`, x.pcs])), bal = async (c) => (await s.ok('GET', `customers/${c}`)).balance;
+  const A = uid(), B = uid(), oid = uid(), iid = uid(), cash = uid(), chq = uid();
+  await s.ok('PUT', `customers/${A}`, { ...custBody, name: 'Shop A' }); await s.ok('PUT', `customers/${B}`, { ...custBody, name: 'Shop B' });
+  await a.ok('POST', 'stock/school-socks/count', { cells: [{ r: 'l', c: 'bw', pcs: 240 }] });
+  const x1 = sheet('senorita', [{ r: 'whitehl', c: '30', o: 24, s: 12 }, { r: 'blacksl', c: '40', o: 12, s: null }]), x2 = sheet('school-socks', [{ r: 'l', c: 'bw', o: 24, s: null }]);
+  let o = await s.ok('PUT', `orders/${oid}`, { ...order, customer_id: A, status: 'checked', sheets: [x1, x2] });
+  const start = await stock(), L = (w, k) => [line(x1, 'white', '30-34', w, 20000), line(x1, 'colour', '40', k, 25000)];
+  const base = { ...bill, customer_id: A, order_id: oid, sheet_ids: [x1.id], discount_value: 0, lines: L(12, 12), expect_total: 540000 };
+  let i = await s.ok('PUT', `invoices/${iid}`, base); const first = i.number;
+  await s.ok('POST', `orders/${oid}/status`, { status: 'delivered' });
+  await s.ok('PUT', `payments/${cash}`, pay({ customer_id: A, method: 'cash', amount_cents: 100000, invoice_id: iid }));
+  await s.ok('PUT', `payments/${chq}`, pay({ customer_id: A, method: 'cheque', amount_cents: 200000, cheque_no: '777', bank: 'Bank', cheque_date: day(5), invoice_id: iid }));
+  assert.equal(await bal(A), 240000);
+  const edit = async (c, x) => c.go('PUT', `invoices/${iid}`, { ...base, sheet_ids: undefined, version: i.version, ...x });
+  const good = async (x) => { const r = await edit(s, x); assert.equal(r.status, 200, JSON.stringify(r.data)); return (i = r.data); }, refused = async (st, x) => { const r = await edit(s, x); assert.equal(r.status, st, JSON.stringify(r.data)); };
+
+  // quantities: the order and the stock follow, and only by the difference
+  await refused(409, { lines: L(24, 12), expect_total: 780000 });
+  await refused(400, { cells: [{ sheet_id: x2.id, r: 'l', c: 'bw', s: 5 }] });
+  await good({ cells: [{ sheet_id: x1.id, r: 'whitehl', c: '30', s: 18 }, { sheet_id: x1.id, r: 'whitesl', c: '32', s: 6 }], lines: L(24, 12), expect_total: 780000 });
+  let st = await stock(); assert.equal(st['senorita|whitehl|30'], start['senorita|whitehl|30'] - 18); assert.equal(st['senorita|whitesl|32'], -6); assert.equal(st['senorita|blacksl|40'], start['senorita|blacksl|40'] - 12);
+  o = await s.ok('GET', `orders/${oid}`); assert.equal(o.status, 'delivered'); assert.equal(o.sheets[0].cells.find((c) => c.c === '30').s, 18); assert.equal(o.sheets[0].cells.find((c) => c.r === 'whitesl').s, 6);
+  assert.equal(await bal(A), 480000);
+
+  // another sheet of the order on, the first one off, and back again
+  const cells = { lines: [...L(24, 12), line(x2, 'l', 'bw', 24, 15800, 0)], expect_total: 1159200 };
+  await good({ ...cells, sheet_ids: [x1.id, x2.id] }); st = await stock(); assert.equal(st['school-socks|l|bw'], 216);
+  await good({ sheet_ids: [x2.id], lines: [cells.lines[2]], expect_total: 379200 }); st = await stock();
+  assert.deepEqual([st['senorita|whitehl|30'], st['senorita|whitesl|32'], st['senorita|blacksl|40'], st['school-socks|l|bw']], [start['senorita|whitehl|30'], 0, start['senorita|blacksl|40'], 216]);
+  o = await s.ok('GET', `orders/${oid}`); assert.equal(o.status, 'checked'); assert.equal(o.sheets[0].invoice_id, null);
+  await good({ ...cells, sheet_ids: [x1.id, x2.id] }); assert.equal((await s.ok('GET', `orders/${oid}`)).status, 'billed');
+
+  // a new customer: balances, payments, cheque and order go along; the number and kind can change
+  await refused(409, { ...cells, customer_id: B });
+  const a0 = await bal(A), b0 = await bal(B);
+  await good({ ...cells, customer_id: B, move_payments: true, type_key: 'approval', title: 'ON APPROVAL', number: null, date: day(-3) });
+  assert.match(i.number, /^APP-/); assert((await s.ok('GET', `activity?ref=${iid}`))[0].detail.includes(`to ${i.number};`)); assert.equal(i.date, day(-3)); assert.equal(i.customer_balance, 1159200 - 300000);
+  assert.deepEqual([await bal(A) - a0, await bal(B) - b0], [-859200, 859200]);
+  assert.equal((await s.ok('GET', 'payments')).find((p) => p.id === chq).customer_id, B); assert.equal((await s.ok('GET', `orders/${oid}`)).customer_id, B);
+  assert((await s.ok('GET', `activity?ref=${chq}`)).some((x) => x.action === 'Payment moved with its bill'));
+  // back to the first one, but the money stays with B
+  await good({ ...cells, customer_id: A, move_payments: false, type_key: 'approval', title: 'ON APPROVAL', number: 'OLD-77' });
+  assert.equal(i.number, 'OLD-77'); assert.deepEqual([await bal(A), await bal(B), i.paid_cents], [1159200, -300000, 0]);
+  assert.equal((await s.ok('GET', `orders/${oid}`)).customer_id, A);
+  await refused(409, { ...cells, number: 'INV-0002' }); await refused(409, { ...cells, version: 1 });
+
+  // earlier versions stay, and an old number still finds the bill
+  const v = await s.ok('GET', `invoices/${iid}/versions`); assert.equal(v.length, i.version - 1);
+  assert.deepEqual([v.at(-1).number, v.at(-1).data.total_cents, v.at(-1).data.customer.name, v.at(-1).data.lines.length], [first, 540000, 'Shop A', 2]);
+  assert(!JSON.stringify(v).includes('cost_cents')); assert((await s.ok('GET', `search?q=${first}`)).some((x) => x.id === iid));
+
+  // a number typed by hand never blocks the next bill
+  const free = (n) => ({ ...base, customer_id: B, order_id: null, sheet_ids: [], lines: [line(null, null, null, 12, 100)], expect_total: 1200, ...n });
+  const next = Number((await a.ok('GET', 'bootstrap')).billTypes.find((t) => t.key === 'company').next), num = (k) => 'INV-' + String(k).padStart(4, '0');
+  await good({ ...cells, type_key: 'company', number: num(next) });
+  assert.equal((await s.ok('PUT', `invoices/${uid()}`, free())).number, num(next + 1));
+
+  // two people editing at once: one wins, nothing is half saved
+  const two = await Promise.all([1, 2].map((k) => edit(s, { ...cells, type_key: 'company', notes: 'n' + k, cells: [{ sheet_id: x1.id, r: 'whitehl', c: '30', s: 18 + k }], lines: [{ ...cells.lines[0], pcs: 24 + k }, ...cells.lines.slice(1)], expect_total: 1159200 + 20000 * k })));
+  assert.deepEqual(two.map((r) => r.status).sort(), [200, 409]); const won = two.findIndex((r) => r.status === 200) + 1;
+  assert.equal((await stock())['senorita|whitehl|30'], start['senorita|whitehl|30'] - 18 - won);
+
+  await a.ok('POST', `invoices/${iid}/void`, {}); st = await stock();
+  assert.deepEqual([st['senorita|whitehl|30'], st['senorita|whitesl|32'] ?? 0, st['school-socks|l|bw']], [start['senorita|whitehl|30'], 0, 240]);
+  i = await s.ok('GET', `invoices/${iid}`); await refused(409, cells);
+  step('a finished bill can be edited in every part; balance, payments, cheque, order and stock follow');
+
+  const company = { name: 'Co', address: '', email: 'e', reg: '', bank: '', footer: '', hide: ['email'], phones: [{ name: 'Owner', number: '1', show: true }, { name: 'Manager', number: '2', show: false }] }, was = await a.ok('GET', 'bootstrap');
+  assert.deepEqual(was.company.phones, []);
+  await a.ok('PUT', 'settings', { company, prefs: { ...was.prefs, copiesOn: true, copies: 3 } });
+  const now = await a.ok('GET', 'bootstrap'); assert.deepEqual(now.company, company); assert.deepEqual([now.prefs.copiesOn, now.prefs.copies], [true, 3]);
+  await a.no(400, 'PUT', 'settings', { prefs: { ...was.prefs, copies: 50 } });
+  assert.equal((await s.ok('GET', 'payments?method=cheque')).every((p) => p.method === 'cheque'), true);
+  assert.match((await a.ok('GET', 'activity?q=cheque%20marked'))[0].detail, /123456/);
+  await s.ok('PUT', `customers/${B}`, { ...custBody, name: 'Shop B', phone: '077' }); assert.match((await s.ok('GET', `activity?ref=${B}`))[0].detail, /Phone nothing to 077/);
+  step('phone numbers, print copies, cheque register and what-changed history');
+}
+
 await s.ok('POST', 'password', { old: K2, key: K }); await s.no(403, 'POST', 'password', { old: K2, key: K });
 await s.ok('POST', 'logout'); await s.no(401, 'GET', 'bootstrap');
 const z = client(); let last; for (let k = 0; k < 12; k++) last = (await z.go('POST', 'login', { username: 'nobody', key: K })).status;

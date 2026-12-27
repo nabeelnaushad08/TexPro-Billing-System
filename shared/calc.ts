@@ -1,6 +1,6 @@
 // All the arithmetic of the system. Money is whole cents and quantity is whole pieces, so nothing is ever a rounded float.
 // The browser uses this to show totals and the server uses the same code to check them before saving.
-import type { Cell, DiscountShow, Layout, Line } from './types';
+import type { Cell, Company, DiscountShow, Layout, Line } from './types';
 
 /** a*b/d rounded half up, for non-negative whole numbers. */
 function mulDiv(a: number, b: number, d: number): number {
@@ -153,3 +153,16 @@ export const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) -
 /** Today in Sri Lanka, wherever the server or browser is. */
 export const today = () => new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10);
 export const niceDate = (d: string | null | undefined) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '');
+
+/** Company details as saved. Before there could be several phone numbers there was one, called phone. */
+export function companyOf(v: any): Company {
+  const { phone, ...c } = v ?? {};
+  return { name: '', address: '', email: '', reg: '', bank: '', footer: '', ...c, phones: c.phones ?? (phone ? [{ name: '', number: phone, show: true }] : []), hide: c.hide ?? [] };
+}
+/** The same details with everything blanked that the owner chose not to print. */
+export function printedCompany(c: Company): Company {
+  const on = (k: 'address' | 'email' | 'reg' | 'bank' | 'footer') => (c.hide.includes(k) ? '' : c[k]);
+  return { ...c, address: on('address'), email: on('email'), reg: on('reg'), bank: on('bank'), footer: on('footer'), phones: c.phones.filter((p) => p.show && p.number) };
+}
+/** The lines at the top of a printed paper. */
+export const companyLines = (c: Company) => [c.name, ...c.address.split('\n'), ...c.phones.map((p) => (p.name ? `${p.name}: ${p.number}` : p.number)), c.email, c.reg].filter(Boolean);

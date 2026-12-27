@@ -32,6 +32,7 @@ const routes: [string, RegExp, Handler][] = ([
   ['GET', 'invoices', inv.listInvoices],
   ['GET', `invoices/${ID}`, inv.getInvoice],
   ['PUT', `invoices/${ID}`, inv.saveInvoice],
+  ['GET', `invoices/${ID}/versions`, inv.invoiceVersions],
   ['POST', `invoices/${ID}/void`, inv.voidInvoice],
   ['GET', 'payments', mon.listPayments],
   ['PUT', `payments/${ID}`, mon.savePayment],

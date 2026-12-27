@@ -11,6 +11,8 @@ let n = 0; const shot = async (name, full = true) => { await p.waitForTimeout(25
 const btn = (name, exact = true) => p.getByRole('button', { name, exact }), box = (name) => p.getByLabel(name, { exact: true });
 const sel = (name) => p.locator('label.f', { hasText: name }).locator('select');
 const go = async (path) => { await p.goto(base + path); await p.locator('h1').first().waitFor(); };
+/** Stands in for the printer: notes what would have been printed. */
+const hook = async () => { await p.evaluate(() => { window.printed = 0; new MutationObserver((m) => m.forEach((x) => x.addedNodes.forEach((f) => { if (f.id === 'printer') { const poll = setInterval(() => { if (f.contentWindow && f.contentDocument?.body?.children.length) { f.contentWindow.print = () => { window.printed++; window.pages = f.contentDocument.querySelectorAll('.copy').length; window.page = [...f.contentDocument.querySelectorAll('style')].map((s) => s.textContent.match(/@page\{[^}]*\}/)?.[0]).filter(Boolean).join(); }; clearInterval(poll); } }, 1); } }))).observe(document.body, { childList: true }); }); };
 try {
   await p.goto(base); await p.getByLabel('Username').waitFor();
   const first = await p.getByLabel('Set-up code').count();
@@ -54,11 +56,11 @@ try {
     const d = p.waitForEvent('download'); await btn('Save PDF').click(); await (await d).saveAs(`${out}/bill-${paper}.pdf`);
   }
   // Print really opens the printer, with the right page
-  await p.evaluate(() => { window.printed = 0; new MutationObserver((m) => m.forEach((x) => x.addedNodes.forEach((f) => { if (f.id === 'printer') { const poll = setInterval(() => { if (f.contentWindow && f.contentDocument?.body?.children.length) { f.contentWindow.print = () => { window.printed++; window.page = [...f.contentDocument.querySelectorAll('style')].map((s) => s.textContent.match(/@page\{[^}]*\}/)?.[0]).filter(Boolean).join(); }; clearInterval(poll); } }, 1); } }))).observe(document.body, { childList: true }); });
+  await hook();
   await btn('Print').click(); await p.waitForFunction(() => window.printed === 1); console.log('58mm page:', await p.evaluate(() => window.page)); await box('Paper').selectOption('A4');
 
   // hidden discount
-  await p.getByRole('link', { name: 'Change bill' }).click(); await box('Show discount').selectOption('hidden'); await btn('Save changes').click(); await p.getByText('Not shown on the bill').waitFor(); await p.waitForTimeout(300); t = await frame().innerText();
+  await p.getByRole('link', { name: 'Edit bill' }).click(); await box('Show discount').selectOption('hidden'); await btn('Save changes').click(); await p.getByText('Not shown on the bill').waitFor(); await p.waitForTimeout(300); t = await frame().innerText();
   assert(!/discount/i.test(t) && t.includes('180') && t.includes('33,651'), t);
 
   // the handwritten bill, typed directly as On Approval
@@ -71,6 +73,20 @@ try {
   await btn('Receive payment').click(); await sel('How').selectOption('cheque'); await box('Cheque number').fill('000123'); await box('Date on the cheque').fill(new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10)); await box('Bank').fill('Test Bank'); await btn('Save payment').click(); await p.getByText('Payment saved').waitFor();
   await go('/cheques'); await p.getByText('Coming up').waitFor(); await shot('cheques'); await go('/customers'); await p.getByRole('link', { name: 'Sample Shop' }).click(); await p.getByText('Owes you now').waitFor(); await shot('customer');
   await p.getByRole('tab', { name: 'Statement' }).click(); await shot('statement'); await p.getByRole('tab', { name: 'Special prices' }).click(); await box('Colour 42').waitFor(); assert.equal(await box('Colour 42').inputValue(), '235'); await shot('special');
+
+  // edit the finished bill: another shop, new kind and number, a corrected box, saved and printed with copies
+  await go('/settings'); await p.getByLabel('Whose number 1').fill('Owner'); await p.getByLabel('Phone number 1', { exact: true }).fill('0771111111'); await btn('+ Add a phone number').click(); await p.getByLabel('Whose number 2').fill('Manager'); await p.getByLabel('Phone number 2', { exact: true }).fill('0772222222');
+  await box('Email').fill('hidden@example.com'); await box('Print the email').uncheck(); await p.waitForTimeout(300); t = await frame().innerText(); assert(t.includes('Owner: 0771111111') && t.includes('Manager: 0772222222') && !t.includes('hidden@'), t); await shot('company');
+  await box('Print it').nth(1).uncheck(); await btn('Save company').click(); await p.getByText('Company details saved').waitFor();
+  await p.getByRole('tab', { name: 'Printing' }).click(); await box('Print extra copies').check(); await shot('copies'); await btn('Save copies').click(); await p.getByText('Every bill now prints 2 copies').waitFor();
+  await go('/bills'); await p.getByRole('link', { name: 'INV-0001' }).click(); await p.getByRole('link', { name: 'Edit bill' }).click(); await p.getByText('Edit bill INV-0001').waitFor();
+  await btn('Change quantity of Senorita Colour 36/38').click(); await box('Senorita Black H/L 36').fill('4'); await shot('edit-box', false); await btn('Use these quantities').click(); await p.getByRole('dialog').waitFor({ state: 'detached' });
+  await p.getByRole('combobox', { name: 'Type the shop name' }).fill('Second Shop'); await btn('+ Add new customer "Second Shop"').click(); await btn('Add customer').click(); await p.getByText('This bill moves from').waitFor();
+  await sel('Kind of bill').selectOption('approval'); await box('Print company details').check(); await box('Date').fill('2026-12-01'); await shot('edit-bill');
+  await hook(); await btn('Save and print').click(); await p.waitForFunction(() => window.printed === 1); assert.equal(await p.evaluate(() => window.pages), 2);
+  await p.getByText('This bill', { exact: true }).waitFor(); await p.getByText('Before it was changed').waitFor(); await p.waitForTimeout(300); t = await frame().innerText(); for (const x of ['ON APPROVAL', 'APP-0002', 'Second Shop', '01/12/2026', 'Owner: 0771111111', '4 Doz']) assert(t.includes(x), x + t); assert(!t.includes('0772222222') && !t.includes('hidden@'), t); await shot('edited');
+  await p.getByRole('button', { name: 'See it' }).last().click(); await p.getByText('This is an earlier version').waitFor(); await shot('old-version'); await btn('Close').click();
+  await go('/cheques'); await p.getByRole('tab', { name: 'All cheques' }).click(); await btn('000123').click(); await p.getByText('Received payment').waitFor(); await shot('cheque-history');
 
   // supplier order on the same sheet
   await go('/suppliers'); await btn('New supplier').click(); await box('Company name').fill('Sample Factory'); await btn('Save supplier').click(); await p.getByRole('link', { name: 'Sample Factory' }).click(); await p.getByRole('link', { name: 'New buying order' }).click();

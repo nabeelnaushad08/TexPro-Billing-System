@@ -16,7 +16,7 @@ function PartyFields({ p, up }: { p: Party; up: (c: any) => void }) {
     <F label="Address"><textarea className="in" value={p.address} onChange={(e) => up({ address: e.target.value })} /></F>
   </>;
 }
-function CustomerForm({ start, done }: { start: Customer; done: () => void }) {
+export function CustomerForm({ start, done }: { start: Customer; done: () => void }) {
   const { boot, reload } = useStore(), [c, set] = useState(start), up = (x: Partial<Customer>) => set({ ...c, ...x });
   return <div className="stack">
     <div className="cols"><F label="Shop or customer name"><Text v={c.name} set={(name) => up({ name })} autoFocus /></F><F label="Town"><Text v={c.town} set={(town) => up({ town })} /></F></div><PartyFields p={c} up={up} />

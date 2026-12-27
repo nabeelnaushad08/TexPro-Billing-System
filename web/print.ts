@@ -1,4 +1,5 @@
 // One description of a document, drawn two ways: as a page for any printer, and as a PDF file.
+import { companyLines } from '../shared/calc';
 import type { Company, Layout, Paper } from '../shared/types';
 
 export type Block =
@@ -22,12 +23,13 @@ p,h1,h2{margin:0}.top{display:flex;justify-content:space-between;gap:8mm;align-i
 .signs{display:flex;gap:16mm;margin-top:18mm;break-inside:avoid}.signs div{flex:1;border-top:.3mm solid #000;padding-top:1.5mm;text-align:center}.foot{margin-top:7mm;text-align:center;white-space:pre-line;color:#333}
 .gr{border-collapse:separate;border-spacing:0;margin:0 0 4mm;font-weight:700;width:100%}.gr th,.gr td{border:.2mm solid #000;height:7.4mm;text-align:center;padding:0 1.5mm}.gr .n{background:#111;color:#fff;text-transform:uppercase}.gr .l{text-align:right;text-transform:uppercase;white-space:nowrap;width:1%;font-size:.93em}.gr .gap{border:0;width:2mm;padding:0}.gr .sp td{border:0;height:2mm}
 .sm{border-collapse:collapse;font-weight:700;width:100%;margin-bottom:4mm}.sm td,.sm th{border:.4mm solid #000;text-align:center;height:7.4mm;padding:0 2mm;text-transform:uppercase}.gt{display:flex;justify-content:flex-end;font-weight:700;margin-bottom:6mm}.gt span{border:.4mm solid #000;padding:1.8mm 4mm;text-transform:uppercase}.gt span+span{border-left:0;min-width:24mm;text-align:center}.sheetb{break-inside:avoid}
-.slim h1{text-align:center;font-size:1.35em;margin:1.5mm 0}.slim .c{text-align:center}.slim .logo{margin:0 auto 1mm;height:11mm}.slim hr{border:0;border-top:.3mm dashed #000;margin:1.6mm 0}.lr{display:flex;justify-content:space-between;gap:2mm}.lr span:last-child{white-space:nowrap}.big{font-size:1.25em;font-weight:700}.slim .x,.slim .foot{margin-top:2mm;color:#000}`;
+.slim h1{text-align:center;font-size:1.35em;margin:1.5mm 0}.slim .c{text-align:center}.slim .logo{margin:0 auto 1mm;height:11mm}.slim hr{border:0;border-top:.3mm dashed #000;margin:1.6mm 0}.lr{display:flex;justify-content:space-between;gap:2mm}.lr span:last-child{white-space:nowrap}.big{font-size:1.25em;font-weight:700}.slim .x,.slim .foot{margin-top:2mm;color:#000}.copy+.copy{break-before:page}`;
 
-export function toHtml(d: Doc, paper: Paper): string {
+/** Several copies are pages of one print job, so they come out of any printer with one press. */
+export function toHtml(d: Doc, paper: Paper, copies = 1): string {
   const slim = paper === '80' || paper === '58', c = d.company, size = { A4: '10.5pt', A5: '8.5pt', '80': '9.5pt', '58': '8pt' }[paper];
-  const logo = c ? `<img class="logo" src="${location.origin}/logo.png" alt="">` : '';
-  const comp = c ? [c.name, ...c.address.split('\n'), c.phone, c.email, c.reg].filter(Boolean) : [];
+  const logo = c && !c.hide.includes('logo') ? `<img class="logo" src="${location.origin}/logo.png" alt="">` : '';
+  const comp = c ? companyLines(c) : [];
   let h = '';
   if (slim) {
     const lr = (a: string, b: string, k = '') => `<div class="lr ${k}"><span>${esc(a)}</span><span>${esc(b)}</span></div>`;
@@ -62,25 +64,25 @@ export function toHtml(d: Doc, paper: Paper): string {
   if (d.footer) h += `<p class="foot">${esc(d.footer)}</p>`;
   const [w, hh] = MM[paper], pad = slim ? (paper === '80' ? '3mm 4mm 6mm' : '2mm 3mm 6mm') : '0';
   const page = slim ? '' : `@page{size:${w}mm ${hh}mm;margin:${paper === 'A4' ? 13 : 9}mm}`;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(d.file)}</title><style>${page}${CSS}body{font-size:${size}${slim ? `;width:${w}mm;padding:${pad}` : ''}}@media screen{body{${slim ? '' : `padding:${paper === 'A4' ? 13 : 9}mm;width:${w}mm`}}}</style></head><body class="${slim ? 'slim' : ''}">${h}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(d.file)}</title><style>${page}${CSS}body{font-size:${size}}${slim ? `body{width:${w}mm}.copy{padding:${pad}}` : ''}@media screen{body{${slim ? '' : `padding:${paper === 'A4' ? 13 : 9}mm;width:${w}mm`}}}</style></head><body class="${slim ? 'slim' : ''}">${`<div class="copy">${h}</div>`.repeat(copies)}</body></html>`;
 }
 
 export const paperWidth = (p: Paper) => MM[p][0];
 
 /** Opens the printer straight away. The page is already the right size, including the length of a receipt roll. */
-export function print(d: Doc, paper: Paper): Promise<void> {
+export function print(d: Doc, paper: Paper, copies = 1): Promise<void> {
   return new Promise((done, fail) => {
     document.getElementById('printer')?.remove();
     const f = document.createElement('iframe');
     f.id = 'printer';
     f.style.cssText = `position:fixed;left:-9999px;top:0;width:${MM[paper][0]}mm;height:400mm;border:0`;
-    f.srcdoc = toHtml(d, paper);
+    f.srcdoc = toHtml(d, paper, copies);
     f.onload = async () => {
       try {
         const doc = f.contentDocument!, win = f.contentWindow!;
         await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
         if (MM[paper][1] === 0) {
-          const s = doc.createElement('style'), mm = Math.ceil((doc.body.scrollHeight * 25.4) / 96) + 2;
+          const s = doc.createElement('style'), mm = Math.ceil((doc.querySelector('.copy')!.getBoundingClientRect().height * 25.4) / 96) + 2;
           s.textContent = `@page{size:${MM[paper][0]}mm ${Math.max(mm, MM[paper][0] + 1)}mm;margin:0}`;
           doc.head.append(s);
         }
@@ -97,7 +99,7 @@ const logo = () => (logoData ??= fetch('/logo.png').then((r) => r.blob()).then((
 
 export async function toPdf(d: Doc, paper: Paper): Promise<File> {
   const { jsPDF } = await import('jspdf');
-  const [W, H] = MM[paper], slim = H === 0, img = d.company ? await logo() : '';
+  const [W, H] = MM[paper], slim = H === 0, img = d.company && !d.company.hide.includes('logo') ? await logo() : '';
   const draw = (height: number) => {
     const pdf = new jsPDF({ unit: 'mm', format: [W, height], orientation: W > height ? 'landscape' : 'portrait', compress: true });
     const M = { A4: 13, A5: 9, '80': 4, '58': 3 }[paper], base = { A4: 10, A5: 8, '80': 9, '58': 7.5 }[paper], R = W - M, bottom = height - M;
@@ -124,7 +126,7 @@ export async function toPdf(d: Doc, paper: Paper): Promise<File> {
       font(s, b); let k = s; const need = pdf.getTextWidth(t); if (need > w - 1) k = (s * (w - 1)) / need;
       put(t, align === 'center' ? x + w / 2 : x + w - 1.5, top + (h - lh(k)) / 2, k, b, align);
     };
-    const comp = d.company ? [d.company.name, ...d.company.address.split('\n'), d.company.phone, d.company.email, d.company.reg].filter(Boolean) : [];
+    const comp = d.company ? companyLines(d.company) : [];
     const LW = slim ? 27 : paper === 'A4' ? 37 : 29, LH = (LW * 368) / 900;
 
     if (slim) {

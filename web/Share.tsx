@@ -19,8 +19,11 @@ export function whatsappNumber(raw: string, country: string): string {
   return d.startsWith('+') ? d.slice(1) : d.startsWith('00') ? d.slice(2) : d.startsWith('0') ? country + d.slice(1) : d;
 }
 
-export function Share({ doc, kind, phone, email, message }: { doc: () => Doc; kind: 'bill' | 'sheet'; phone?: string; email?: string; message: string }) {
-  const { boot, toast } = useStore(), [paper, setPaper] = usePaper(kind);
+/** How many of the same bill come out when Print is pressed, as set in Settings. */
+export const useCopies = () => { const { prefs } = useStore().boot; return prefs.copiesOn ? prefs.copies ?? 2 : 1; };
+
+export function Share({ doc, kind, copies: usual = 1, phone, email, message }: { doc: () => Doc; kind: 'bill' | 'sheet'; copies?: number; phone?: string; email?: string; message: string }) {
+  const { boot, toast } = useStore(), [paper, setPaper] = usePaper(kind), [copies, setCopies] = useState(usual);
   const pdf = () => toPdf(doc(), paper);
   /** Phones hand the PDF straight to the app. Computers save it and open the chat, because a website may not attach files there. */
   const send = async (open: string) => {
@@ -35,7 +38,8 @@ export function Share({ doc, kind, phone, email, message }: { doc: () => Doc; ki
   };
   return <div className="row">
     <select className="in" style={{ width: 'auto' }} aria-label="Paper" value={paper} onChange={(e) => setPaper(e.target.value as Paper)}>{PAPERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-    <Do className="btn main-btn" act={() => print(doc(), paper)}>Print</Do>
+    <select className="in" style={{ width: 'auto' }} aria-label="Copies" value={copies} onChange={(e) => setCopies(Number(e.target.value))}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 1 ? '1 copy' : `${n} copies`}</option>)}</select>
+    <Do className="btn main-btn" act={() => print(doc(), paper, copies)}>Print</Do>
     <Do act={async () => { const f = await pdf(); save(f, f.name); }}>Save PDF</Do>
     <Do act={() => send(`https://wa.me/${whatsappNumber(phone ?? '', boot.prefs.countryCode)}?text=${encodeURIComponent(message)}`)}>WhatsApp</Do>
     <Do act={() => send(`mailto:${encodeURIComponent(email ?? '')}?subject=${encodeURIComponent(doc().file)}&body=${encodeURIComponent(message)}`)}>Email</Do>

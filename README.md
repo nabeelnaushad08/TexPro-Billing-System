@@ -20,7 +20,8 @@ Rules worth keeping:
 - The server works out every bill again and refuses it if the total on the screen differs.
 - An order sheet can be on one live bill only (`invoice_sheets` primary key).
 - Orders keep a copy of the sheet layout, so changing a product never changes old orders.
-- Bills and payments are cancelled, never deleted.
+- Bills and payments are cancelled, never deleted. Before a bill is changed, a full copy goes to `invoice_versions`.
+- A bill made from an order changes the order's boxes with it, and stock moves by the difference, so all three always agree.
 - Balances are worked out from the bills and payments each time, not stored.
 
 ## Run locally
