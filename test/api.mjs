@@ -131,7 +131,7 @@ assert.equal(r.totals.total, 1728000 + 379200);
 assert.equal(r.byProduct.reduce((x, y) => x + y.cents, 0), r.totals.total);
 assert(!JSON.stringify(r).includes('profit'));
 assert.equal(r.shortages[0].pcs, 6);
-for (const g of ['dashboard', 'invoices', 'payments', 'expenses', 'customers/balances', 'suppliers/balances', 'orders?kind=customer', 'orders/waiting', 'activity', 'backups', 'drive', 'push', 'search?q=te%25', 'search?q=INV']) await a.ok('GET', g);
+for (const g of ['dashboard', 'invoices', 'payments', 'expenses', 'customers/balances', 'suppliers/balances', 'orders?kind=customer', 'orders/waiting', 'activity', 'backups', 'drive', 'assistant/setup', 'push', 'search?q=te%25', 'search?q=INV']) await a.ok('GET', g);
 await a.no(400, 'POST', 'push', { endpoint: 'https://evil.example/x' });
 step('reports add up');
 
@@ -158,9 +158,13 @@ q = await taker.ok('PUT', `orders/${id2}`, { ...q, notes: 'call first' }); asser
 q = await taker.ok('PUT', `orders/${id2}`, { ...q, sheets: [{ ...q.sheets[0], cells: [{ r: 'white', c: '32', o: 36, s: 36 }] }] }); assert.equal(q.status, 'open'); assert.equal(q.sheets[0].cells[0].s, null);
 step('taking an order and checking it stay separate jobs on the server');
 
-const shut = { taker: ['invoices', 'payments', 'reports?from=' + T + '&to=' + T, 'customers/balances', 'users', 'backups', 'drive', 'activity', 'suppliers/' + sup, 'orders?kind=supplier', 'expenses'], stores: ['invoices', `customers/${cust}`, 'payments', 'suppliers/balances', `customers/${cust}/prices`, `activity?ref=${iid}`], del: ['orders?kind=customer', `orders/${id2}`, 'invoices', 'stock', `customers/${cust}`, 'payments', 'reports?from=' + T + '&to=' + T], acc: ['reports/profit?from=' + T + '&to=' + T, 'users', 'backups', 'drive', 'activity', `activity?ref=${id2}`] };
+const shut = { taker: ['invoices', 'payments', 'reports?from=' + T + '&to=' + T, 'customers/balances', 'users', 'backups', 'drive', 'assistant/setup', 'activity', 'suppliers/' + sup, 'orders?kind=supplier', 'expenses'], stores: ['invoices', `customers/${cust}`, 'payments', 'suppliers/balances', `customers/${cust}/prices`, `activity?ref=${iid}`], del: ['orders?kind=customer', `orders/${id2}`, 'invoices', 'stock', `customers/${cust}`, 'payments', 'reports?from=' + T + '&to=' + T], acc: ['reports/profit?from=' + T + '&to=' + T, 'users', 'backups', 'drive', 'assistant/setup', 'activity', `activity?ref=${id2}`] };
 for (const [who, c] of Object.entries({ taker, stores, del, acc })) { for (const x of shut[who]) await c.no(403, 'GET', x); for (const x of ['bootstrap', 'alerts', 'dashboard', 'search?q=sh']) await c.ok('GET', x); }
 for (const c of [taker, stores, del]) { await c.no(403, 'PUT', `invoices/${uid()}`, bill); await c.no(403, 'PUT', `payments/${uid()}`, pay({ method: 'cash', amount_cents: 1 })); await c.no(403, 'PUT', 'settings', {}); await c.no(403, 'PUT', `users/${uid()}`, { role: 'owner' }); await c.no(403, 'PUT', 'products/senorita', P.senorita); }
+// The voice assistant finds only what the person may see.
+assert.equal((await a.ok('GET', 'assistant/find?kind=bill&ref=latest')).length, 1); await a.no(400, 'GET', 'assistant/find?kind=bill&ref=x'); assert.equal((await a.ok('POST', 'assistant', { text: 'open bills' })).page, 'bills');
+await stores.no(403, 'GET', 'assistant/find?kind=bill&ref=1'); await stores.no(403, 'GET', 'assistant/find?kind=cheque&ref=1'); await del.no(403, 'GET', 'assistant/find?kind=order&ref=1'); await taker.no(403, 'GET', 'assistant/find?kind=bill&ref=latest');
+assert((await taker.ok('GET', 'assistant/find?kind=order&ref=latest')).every((x) => x.kind === 'customer')); await acc.no(403, 'PUT', 'assistant/setup', { key: '' }); await client().no(401, 'POST', 'assistant', { text: 'open bills' });
 const db = await del.ok('GET', 'bootstrap'); assert.deepEqual([db.customers, db.suppliers, db.products], [[], [], []]); assert.deepEqual(await del.ok('GET', 'search?q=sh'), []); assert.deepEqual(await del.ok('GET', 'alerts'), []);
 const dd = await stores.ok('GET', 'dashboard'); for (const x of ['sales', 'got', 'owed', 'top', 'inHand']) assert(!(x in dd), x); assert((await stores.ok('GET', 'alerts')).every((x) => ['check', 'stock'].includes(x.kind)));
 assert((await acc.ok('GET', `reports?from=${T}&to=${T}`)).byProduct.every((x) => !('profit' in x) && !('cost' in x)));

@@ -1,13 +1,14 @@
 // Payments, cheques, supplier bills, expenses, reminders and reports.
-import { type AppEnv, type Ctx, HttpError, all, audit, bump, can, date, id, int, need, nextNumber, one, oneOf, optId, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, audit, bump, can, date, id, int, list, need, nextNumber, one, oneOf, optId, save, stmt, str } from './lib';
 import { addDays, daysBetween, formatMoney, niceDate, today } from '../shared/calc';
-import { customerLedgers, supplierLedgers } from './ledger';
+import { type Sum, customerSums, supplierLedgers } from './ledger';
 import { backupTrouble } from './backup';
 import { deliveryAlerts } from './deliveries';
 import type { Alert, User } from '../shared/types';
 
+const PAY_COLS = ['id', 'number', 'direction', 'customer_id', 'supplier_id', 'invoice_id', 'date', 'method', 'amount_cents', 'cheque_no', 'bank', 'cheque_date', 'cheque_status', 'status_date', 'notes', 'void', 'created_by', 'created_at', 'party_name', 'invoice_number'];
 /** ?method=cheque gives every cheque ever, so an old one never drops off the list. */
-export const listPayments = (c: Ctx) => all(c.env, `
+export const listPayments = (c: Ctx) => list(c.env, PAY_COLS, `
   SELECT p.*, coalesce(c.name, s.name) party_name, i.number invoice_number FROM payments p
   LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN invoices i ON i.id = p.invoice_id
   WHERE ((p.direction = 'in' AND ?1) OR (p.direction = 'out' AND ?2)) ${c.url.searchParams.get('method') === 'cheque' ? `AND p.method = 'cheque'` : ''}
@@ -81,22 +82,21 @@ const when = (d: string, now: string) => {
 };
 
 /** The reminders this person may see. */
-export const alerts = async (env: AppEnv, user: User) => forUser(await allAlerts(env), user);
+export const alerts = async (env: AppEnv, user: User, sums?: Promise<Sum[]>) => forUser(await allAlerts(env, sums), user);
 export const forUser = (list: Alert[], user: User) => list.filter((a) => (!a.user || a.user === user.id) && (a.need.length ? can({ user }, ...a.need) : user.role === 'owner'));
 
 /** Every reminder there is, each saying who it is for. */
-export async function allAlerts(env: AppEnv): Promise<Alert[]> {
+export async function allAlerts(env: AppEnv, sums?: Promise<Sum[]>): Promise<Alert[]> {
   const now = today();
   const prefs = JSON.parse((await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'prefs'`))?.value ?? '{}');
   const ahead = addDays(now, prefs.chequeDays ?? 3);
-  const [cheques, orders, names, ledgers, low, hand, stuck] = await Promise.all([
+  const [cheques, orders, owed, low, hand, stuck] = await Promise.all([
     all(env, `SELECT p.id, p.direction, p.cheque_no, p.bank, p.cheque_date, p.amount_cents, coalesce(c.name, s.name) name FROM payments p
       LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id
       WHERE p.method = 'cheque' AND p.void = 0 AND p.cheque_status = 'in_hand' AND p.cheque_date <= ? ORDER BY p.cheque_date`, ahead),
     all(env, `SELECT o.id, o.number, o.date, o.due_date, o.status, c.name FROM orders o JOIN customers c ON c.id = o.customer_id
       WHERE o.kind = 'customer' AND o.status IN ('open','checked','billed') AND NOT (o.status = 'billed' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id AND d.status IN ('new','assigned','accepted','on_way','arrived','failed'))) AND (o.due_date <= ? OR o.date <= ?) ORDER BY coalesce(o.due_date, o.date)`, addDays(now, 1), addDays(now, -2)),
-    all(env, 'SELECT id, name FROM customers'),
-    customerLedgers(env),
+    sums ?? customerSums(env, now),
     all(env, `SELECT p.id, p.name, count(*) n FROM (SELECT product_id, sum(pcs) pcs FROM stock_moves GROUP BY product_id, row_id, col_id) m
       JOIN products p ON p.id = m.product_id WHERE p.active = 1 AND p.low_pcs > 0 AND m.pcs <= p.low_pcs GROUP BY p.id`),
     all(env, `SELECT c.id, c.name, c.prices, count(*) n FROM campaign_sends s JOIN campaign_runs r ON r.id = s.run_id JOIN campaigns c ON c.id = r.campaign_id WHERE s.status = 'hand' AND r.status = 'sending' GROUP BY c.id`),
@@ -117,11 +117,7 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     out.push({ kind, need: [who], level: (o.due_date ? o.due_date <= now : age >= 3) ? 'now' : 'soon', link: `/orders/${o.id}`, text: `${text} ${o.name}, ${o.number}`, detail: o.due_date ? `Needed ${when(o.due_date, now)}` : `Waiting for ${age} days` });
   }
   if (trouble) out.push({ need: [], kind: 'backup', level: 'now', link: '/settings?tab=data', text: 'Check the backup', detail: trouble });
-  const name = new Map(names.map((n) => [n.id, n.name]));
-  for (const [cid, l] of ledgers) {
-    const late = l.bills.filter((b) => b.due_date && b.due_date < now && l.paid.get(b.id)! < b.total);
-    if (late.length) out.push({ need: ['customers.money'], kind: 'overdue', level: 'soon', link: `/customers/${cid}`, amount: late.reduce((a, b) => a + b.total - l.paid.get(b.id)!, 0), text: `Collect from ${name.get(cid)}`, detail: `${late.length} ${late.length === 1 ? 'bill' : 'bills'} past the due date` });
-  }
+  for (const l of owed) if (l.late) out.push({ need: ['customers.money'], kind: 'overdue', level: 'soon', link: `/customers/${l.id}`, amount: l.overdue, text: `Collect from ${l.name}`, detail: `${l.late} ${l.late === 1 ? 'bill' : 'bills'} past the due date` });
   for (const p of low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${p.n} ${p.n === 1 ? 'size' : 'sizes'} at or under the low level` });
   out.push(...await deliveryAlerts(env));
   for (const h of hand) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });

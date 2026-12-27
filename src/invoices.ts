@@ -1,16 +1,13 @@
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, date, flag, id, int, mustHaveChanged, need, one, oneOf, optDate, optId, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, date, flag, id, int, list, mustHaveChanged, need, one, oneOf, optDate, optId, save, stmt, str } from './lib';
 import { calcInvoice, formatMoney, formatPercent, found, niceDate, summarise, today } from '../shared/calc';
-import { customerLedgers } from './ledger';
+import { SUMS, customerLedgers } from './ledger';
 import { lineCosts } from './profit';
 import type { Invoice } from '../shared/types';
 
 export async function listInvoices(c: Ctx) {
-  const [rows, ledgers] = await Promise.all([
-    all(c.env, `SELECT i.id, i.number, i.title, i.type_key, i.customer_id, c.name customer_name, c.town, i.date, i.due_date, i.total_cents, i.void
-      FROM invoices i JOIN customers c ON c.id = i.customer_id ORDER BY i.date DESC, i.created_at DESC LIMIT 3000`),
-    customerLedgers(c.env),
-  ]);
-  return rows.map((r) => ({ ...r, paid_cents: ledgers.get(r.customer_id)?.paid.get(r.id) ?? 0 }));
+  return list(c.env, ['id', 'number', 'title', 'type_key', 'customer_id', 'customer_name', 'town', 'date', 'due_date', 'total_cents', 'void', 'paid_cents'], `WITH ${SUMS}
+    SELECT i.id, i.number, i.title, i.type_key, i.customer_id, c.name customer_name, c.town, i.date, i.due_date, i.total_cents, i.void, coalesce(l.total - l.due, 0) paid_cents
+      FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN left_on l ON l.id = i.id ORDER BY i.date DESC, i.created_at DESC LIMIT 3000`);
 }
 
 async function load(c: Ctx, iid: string): Promise<Invoice> {

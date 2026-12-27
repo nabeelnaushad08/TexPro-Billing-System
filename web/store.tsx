@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type AnchorHTMLAttributes, type ReactNode } from 'react';
 import type { BillType, Company, Customer, Prefs, Product, Supplier, Unit, User } from '../shared/types';
 import type { Perm } from '../shared/access';
-import { get } from './api';
+import { get, saved } from './api';
 
 export interface Boot {
   user: User; company: Company; units: Unit[]; prefs: Prefs; maps?: { key: string }; billTypes: BillType[]; counters: { key: string; prefix: string; next: number }[];
@@ -44,11 +44,19 @@ export function A({ to, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnc
   return <a href={to} {...rest} onClick={(e) => { rest.onClick?.(e); if (e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return; e.preventDefault(); nav(to); }} />;
 }
 
+// Lists that were open before show at once while the newest are fetched. Only pages that show and never edit what they load belong here.
+const KEEP = /^(dashboard|orders\?|invoices$|payments(\?|$)|expenses$|customers\/balances$|suppliers\/balances$)/;
+const kept = new Map<string, { data: unknown; at: number }>();
+window.addEventListener('signed-out', () => kept.clear());
+const old = (path: string | null) => { const k = path !== null && kept.get(path); return k && k.at > saved.at && Date.now() - k.at < 30 * 60e3 ? k.data : undefined; };
+
 export function useLoad<T = any>(path: string | null) {
-  const [s, set] = useState<{ data?: T; error?: string; path?: string }>({});
+  const [s, set] = useState<{ data?: T; error?: string; path?: string }>(() => { const data = old(path) as T | undefined; return data === undefined ? {} : { data, path: path! }; });
   const load = useCallback(async () => {
     if (path === null) return;
-    try { const data = await get<T>(path); set({ data, path }); } catch (e) { set({ error: (e as Error).message, path }); }
+    const at = Date.now(), had = old(path) as T | undefined;
+    if (had !== undefined) set((x) => (x.path === path ? x : { data: had, path }));
+    try { const data = await get<T>(path); if (KEEP.test(path)) kept.set(path, { data, at }); set({ data, path }); } catch (e) { set({ error: (e as Error).message, path }); }
   }, [path]);
   useEffect(() => { load(); }, [load]);
   return { data: s.path === path ? s.data : undefined, error: s.path === path ? s.error : undefined, reload: load, set: (data: T) => set({ data, path: path ?? undefined }) };

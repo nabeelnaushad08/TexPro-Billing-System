@@ -4,7 +4,7 @@
 // The file is gzip. Inside, every line is JSON: a header with the table definitions, then {"t":"name"} followed by
 // one line per row, then {"end":true,"rows":{...}}. scripts/restore.mjs turns it back into a database.
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from 'cloudflare:workers';
-import { type AppEnv, type Ctx, HttpError, all, audit, id, one, ownerOnly, stmt } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, audit, id, joined, one, ownerOnly, stmt } from './lib';
 import { type Account, accounts, chunkUpload, finishUpload, openUpload } from './gdrive';
 import { today } from '../shared/calc';
 
@@ -32,8 +32,6 @@ export async function plan(env: AppEnv): Promise<{ tables: Table[]; other: strin
   };
 }
 
-// The database allows 32 values in one function and 100 nested steps, so long lists are joined in groups of ten.
-const joined = (parts: string[], by: string): string => { const g: string[] = []; for (let i = 0; i < parts.length; i += 10) g.push(`(${parts.slice(i, i + 10).join(by)})`); return g.join(by); };
 /** One value as JSON. Pictures and other files become {"b":"hex"}. */
 const asJson = (c: string) => `CASE typeof(${c}) WHEN 'blob' THEN '{"b":"' || hex(${c}) || '"}' ELSE json_quote(${c}) END`;
 /**

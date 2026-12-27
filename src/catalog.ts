@@ -2,7 +2,7 @@
 import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, changes, flag, id, int, need, one, oneOf, optId, save, stmt, str } from './lib';
 import type { CompanyPart, Layout, Product } from '../shared/types';
 import type { Perm } from '../shared/access';
-import { customerLedgers, supplierLedgers } from './ledger';
+import { customerLedgers, customerSums, supplierLedgers } from './ledger';
 import { companyOf, formatMoney, formatPercent, today } from '../shared/calc';
 import { withCost } from './profit';
 import { point } from './deliveries';
@@ -184,13 +184,7 @@ export const customerPrices = (c: Ctx) =>
   all(c.env, 'SELECT product_id, row_group rg, col_group cg, price_cents price FROM customer_prices WHERE customer_id = ?', id(c.params[0]));
 
 export async function customerBalances(c: Ctx) {
-  const l = await customerLedgers(c.env);
-  const now = today();
-  return [...l].map(([cid, x]) => ({
-    id: cid, balance: x.balance, pending: x.pending, billed: x.billed,
-    overdue: x.bills.filter((b) => b.due_date && b.due_date < now).reduce((a, b) => a + b.total - x.paid.get(b.id)!, 0),
-    last: x.bills.reduce((a, b) => (b.date > a ? b.date : a), ''),
-  }));
+  return (await customerSums(c.env, today())).map(({ name, late, ...x }) => x);
 }
 export async function supplierBalances(c: Ctx) {
   return [...(await supplierLedgers(c.env))].map(([sid, x]) => ({ id: sid, balance: x.balance, pending: x.pending, billed: x.billed }));

@@ -1,3 +1,5 @@
+/** When this person last saved something here. Lists kept from before that are read again. */
+export const saved = { at: 0 };
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 export async function api<T = any>(method: 'GET' | 'PUT' | 'POST', path: string, body?: unknown): Promise<T> {
@@ -7,14 +9,21 @@ export async function api<T = any>(method: 'GET' | 'PUT' | 'POST', path: string,
   } catch {
     throw new ApiError(0, 'No internet connection. Nothing was lost: check the connection and try again.');
   }
+  if (method !== 'GET' && !/^(assistant|push|login)/.test(path)) saved.at = Date.now();
   const data = await r.json().catch(() => null);
   if (!r.ok) {
-    if (r.status === 401 && path !== 'login') window.dispatchEvent(new Event('signed-out'));
+    if (r.status === 401 && path !== 'login' && path !== 'bootstrap') window.dispatchEvent(new Event('signed-out'));
     throw new ApiError(r.status, data?.error ?? 'Something went wrong. Please try again.');
   }
   return data as T;
 }
-export const get = <T = any>(path: string) => api<T>('GET', path);
+/** Asked for as early as possible, while the page is still starting. Used once, and only if it worked. */
+const early = new Map<string, Promise<unknown>>();
+export const prime = (path: string) => { early.set(path, fetch('/api/' + path).then((r) => (r.ok ? r.json() : null), () => null)); setTimeout(() => early.delete(path), 10_000); };
+export async function get<T = any>(path: string): Promise<T> {
+  const e = early.get(path); early.delete(path);
+  return ((e && (await e)) as T | null) || api<T>('GET', path);
+}
 export const put = <T = any>(path: string, body?: unknown) => api<T>('PUT', path, body);
 export const post = <T = any>(path: string, body?: unknown) => api<T>('POST', path, body);
 export const newId = () => crypto.randomUUID();

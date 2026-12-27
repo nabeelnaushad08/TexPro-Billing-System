@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import type { Alert } from '../shared/types';
 import { formatMoney } from '../shared/calc';
 import { type Perm, roleTitle } from '../shared/access';
-import { get, passwordKey, post } from './api';
+import { ApiError, get, passwordKey, post, prime, saved } from './api';
 import { A, StoreContext, nav, useRoute, type Boot } from './store';
 import { F, Icon, Text } from './ui';
 import { Home } from './pages/Home';
@@ -18,6 +18,8 @@ import { Settings } from './pages/Settings';
 import { CampaignEdit, CampaignPage, Campaigns } from './pages/Campaigns';
 import { Collected, DeliveryList, DeliveryPage, NewDelivery } from './pages/Deliveries';
 
+const Assistant = lazy(() => import('./Assistant'));
+
 /** Address, name, picture, and who sees it: people with one of these permissions. The first four a person may see are also the phone's bottom bar. */
 const MENU: [string, string, string, Perm[]][] = [
   ['/', 'Home', 'home', []], ['/orders', 'Orders', 'orders', ['orders.view']], ['/deliveries', 'Deliveries', 'truck', ['deliveries.do', 'deliveries.assign', 'payments.edit']], ['/bills', 'Bills', 'bills', ['bills.view']], ['/customers', 'Customers', 'people', ['customers.view']], ['/cheques', 'Cheques', 'cheque', ['payments.view', 'suppliers.money']], ['/payments', 'Payments', 'pay', ['payments.view', 'suppliers.money']],
@@ -28,7 +30,7 @@ function page(path: string, q: URLSearchParams) {
   const [, a, b, c] = path.split('/');
   switch (a) {
     case '': return <Home />;
-    case 'orders': return b ? <OrderPage key={path} id={b} kind="customer" customer={q.get('customer')} /> : <OrderList kind="customer" />;
+    case 'orders': return b ? <OrderPage key={path} id={b} kind="customer" customer={q.get('customer')} /> : <OrderList key={q.get('show')} kind="customer" />;
     case 'buying': return b ? <OrderPage key={path} id={b} kind="supplier" customer={q.get('supplier')} /> : <OrderList kind="supplier" />;
     case 'bills': return b === 'new' ? <BillEdit key={path + q} order={q.get('order')} sheets={q.get('sheets')} customer={q.get('customer')} /> : b ? (c === 'edit' ? <BillEdit key={path} id={b} /> : <BillPage key={path} id={b} />) : <BillList />;
     case 'customers': return b ? <CustomerPage key={b} id={b} /> : <CustomerList />;
@@ -95,25 +97,39 @@ function Login({ setup, done }: { setup: boolean; done: () => void }) {
   </form></main>;
 }
 
+// The first answers are asked for before anything is drawn, so the page does not wait for one after the other.
+// Only on a device that was signed in last time; elsewhere the sign-in page comes first.
+const was = { get in() { return localStorage.getItem('in') === '1'; }, set in(v: boolean) { if (v) localStorage.setItem('in', '1'); else localStorage.removeItem('in'); } };
+if (was.in) { prime('bootstrap'); if (location.pathname === '/') prime('dashboard'); }
+
 function App() {
   const [state, setState] = useState<'load' | 'setup' | 'login' | 'in' | 'down'>('load'), [boot, setBoot] = useState<Boot | null>(null), [alerts, setAlerts] = useState<Alert[]>([]);
-  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null), timer = useRef(0), [menu, setMenu] = useState(false), { path, q, key } = useRoute();
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null), timer = useRef(0), [menu, setMenu] = useState(false), [talk, setTalk] = useState(false), [again, setAgain] = useState(0), { path, q, key } = useRoute();
   const toast = useCallback((text: string, bad?: boolean) => { setMsg({ text, bad }); clearTimeout(timer.current); timer.current = window.setTimeout(() => setMsg(null), bad ? 7000 : 3500); }, []);
   const reload = useCallback(async () => { setBoot(await get<Boot>('bootstrap')); }, []);
-  const begin = useCallback(async () => {
-    try { const me = await get('me'); if (!me.user) return setState(me.setup ? 'setup' : 'login'); await reload(); setState('in'); } catch { setState((s) => (s === 'in' ? s : 'down')); }
+  const begin = useCallback(async (): Promise<void> => {
+    try {
+      if (!was.in) { const me = await get('me'); if (!me.user) return setState(me.setup ? 'setup' : 'login'); }
+      await reload(); was.in = true; setState('in');
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) { was.in = false; return begin(); }
+      setState((s) => (s === 'in' ? s : 'down'));
+    }
   }, [reload]);
-  useEffect(() => { begin(); const out = () => setState('login'); window.addEventListener('signed-out', out); if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); return () => window.removeEventListener('signed-out', out); }, [begin]);
-  // Looks for reminders on every page change and every 2 minutes. New urgent work is announced at once; old urgent work again every 30 minutes.
+  useEffect(() => { begin(); const out = () => { was.in = false; setState('login'); }; window.addEventListener('signed-out', out); if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); return () => window.removeEventListener('signed-out', out); }, [begin]);
+  /** After the assistant changed something: draw the page again with the newest records. */
+  const refresh = useCallback(() => { setAgain((n) => n + 1); reload().catch(() => {}); }, [reload]);
+  // Looks for reminders on a page change (if something was saved, or the last look was over a minute ago) and every 2 minutes. New urgent work is announced at once; old urgent work again every 30 minutes.
   const known = useRef<{ keys: Set<string>; at: number } | null>(null);
-  const check = useCallback(() => get<Alert[]>('alerts').then((list) => {
+  const looked = useRef(0);
+  const check = useCallback(() => { looked.current = Date.now(); return get<Alert[]>('alerts').then((list) => {
     setAlerts(list);
     const urgent = list.filter((a) => a.level === 'now'), fresh = urgent.filter((a) => !known.current?.keys.has(a.link + a.text)), first = !known.current, again = Date.now() - (known.current?.at ?? 0) > 30 * 60e3;
     if (!first && fresh.length) toast(`Urgent: ${fresh[0].text}${fresh.length > 1 ? `, and ${fresh.length - 1} more` : ''}`, true);
     else if (!first && again && urgent.length) toast(`${urgent.length} urgent ${urgent.length === 1 ? 'job is' : 'jobs are'} still waiting. See the bell.`, true);
     known.current = { keys: new Set(urgent.map((a) => a.link + a.text)), at: first || again || fresh.length ? Date.now() : known.current!.at };
-  }, () => {}), [toast]);
-  useEffect(() => { setMenu(false); if (state === 'in') check(); else known.current = null; }, [state, key, check]);
+  }, () => {}); }, [toast]);
+  useEffect(() => { setMenu(false); if (state !== 'in') known.current = null; else if (!known.current || saved.at > looked.current || Date.now() - looked.current > 60e3) check(); }, [state, key, check]);
   useEffect(() => { const t = setInterval(() => { if (state === 'in' && !document.hidden) check(); }, 2 * 60e3); return () => clearInterval(t); }, [state, check]);
 
   if (state === 'load') return <div className="empty muted">Loading</div>;
@@ -127,9 +143,10 @@ function App() {
       <nav className={'side' + (menu ? ' open' : '')} aria-label="Main">
         <A to="/" className="logo"><img src="/logo.png" alt="TexPro Marketing" /></A>
         {menuFor.map(([to, l, i]) => <A key={to} to={to} className={'item' + (on(to) ? ' on' : '')} onClick={() => setMenu(false)}><Icon n={i} />{l}</A>)}
-        <div className="who">{boot.user.name}<br />{roleTitle(boot.user.role)}<br /><button onClick={async () => { await post('logout').catch(() => {}); location.href = '/'; }}>Sign out</button></div>
+        <div className="who">{boot.user.name}<br />{roleTitle(boot.user.role)}<br /><button onClick={async () => { await post('logout').catch(() => {}); was.in = false; location.href = '/'; }}>Sign out</button></div>
       </nav>
-      <main className="main"><div className="top">{can('customers.view', 'orders.view', 'bills.view') && <Search />}<Bell alerts={alerts} /></div>{allowed ? page(path, q) : <NoEntry />}</main>
+      <main className="main"><div className="top">{can('customers.view', 'orders.view', 'bills.view') && <Search />}<button className="btn mic" aria-label="Speak to the assistant" title="Speak to the assistant" onClick={() => setTalk(!talk)}><Icon n="mic" /></button><Bell alerts={alerts} /></div><Fragment key={again}>{allowed ? page(path, q) : <NoEntry />}</Fragment></main>
+      {talk && <Suspense fallback={null}><Assistant close={() => setTalk(false)} refresh={refresh} /></Suspense>}
       <nav className="tabbar" aria-label="Quick">
         {menuFor.slice(0, 4).map(([to, l, i]) => <A key={to} to={to} className={on(to) ? 'on' : ''}><Icon n={i} />{l}</A>)}
         <button onClick={() => setMenu(!menu)} aria-expanded={menu}><Icon n="menu" />More</button>

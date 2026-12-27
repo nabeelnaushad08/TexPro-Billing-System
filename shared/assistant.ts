@@ -131,7 +131,7 @@ export function match<T extends { name: string }>(said: string, list: T[]): { on
 
 export const PROMPT = (now: string) => `You turn one spoken sentence into one command for a wholesale clothing business system in Sri Lanka. The sentence comes from speech recognition, so words may be misheard. Answer with one JSON object only.
 Today is ${now}. "action" is one of:
-- open_page: page = ${PAGES.join(', ')} (buying = orders sent to suppliers, products = products and their prices)
+- open_page: page = ${PAGES.join(', ')} (buying = orders sent to suppliers, products = products and their prices, stock = goods in the store or warehouse)
 - back: go to the previous page
 - reminders: read what is waiting to be done, notifications, alerts
 - today: how today is going

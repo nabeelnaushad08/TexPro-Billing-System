@@ -1,4 +1,4 @@
-import { type AppEnv, type Ctx, HttpError, all, arr, audit, bump, can, date, id, int, mustHaveChanged, need, nextNumber, one, oneOf, optDate, optId, save, stmt, str } from './lib';
+import { type AppEnv, type Ctx, HttpError, all, arr, audit, bump, can, date, id, int, list, mustHaveChanged, need, nextNumber, one, oneOf, optDate, optId, save, stmt, str } from './lib';
 import { checkLayout } from './catalog';
 import type { Cell, Layout, Order, Sheet } from '../shared/types';
 import { today } from '../shared/calc';
@@ -6,12 +6,12 @@ import { today } from '../shared/calc';
 export async function listOrders(c: Ctx) {
   const kind = oneOf(c.url.searchParams.get('kind'), ['customer', 'supplier'] as const, 'Kind');
   need(c, kind === 'customer' ? 'orders.view' : 'buying.view');
-  return all(c.env, `
+  return list(c.env, ['id', 'number', 'date', 'due_date', 'status', 'notes', 'party_id', 'party_name', 'town', 'sheets', 'pcs'], `
     SELECT o.id, o.number, o.date, o.due_date, o.status, o.notes, coalesce(o.customer_id, o.supplier_id) party_id, coalesce(c.name, s.name) party_name, coalesce(c.town, '') town,
       (SELECT group_concat(title, ', ') FROM (SELECT title FROM order_sheets WHERE order_id = o.id ORDER BY sort)) sheets,
       (SELECT coalesce(sum(coalesce(oc.supplied_pcs, oc.ordered_pcs)), 0) FROM order_cells oc JOIN order_sheets os ON os.id = oc.sheet_id WHERE os.order_id = o.id) pcs
-    FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id
-    WHERE o.kind = ? ORDER BY o.date DESC, o.created_at DESC LIMIT 2000`, kind);
+    FROM (SELECT * FROM orders WHERE kind = ? ORDER BY date DESC, created_at DESC LIMIT 2000) o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id
+    ORDER BY o.date DESC, o.created_at DESC`, kind);
 }
 
 export async function loadOrder(env: AppEnv, oid: string): Promise<Order> {

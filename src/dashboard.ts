@@ -2,7 +2,7 @@
 // Each part is sent only to people allowed to see it.
 import { type Ctx, all, can, one } from './lib';
 import { alerts } from './money';
-import { customerLedgers } from './ledger';
+import { customerSums } from './ledger';
 import { addDays, today } from '../shared/calc';
 import { LIVE } from '../shared/place';
 import { type Perm, type Role } from '../shared/access';
@@ -31,8 +31,9 @@ export async function dashboard(c: Ctx) {
   const steps = ([['open', 'orders.check'], ['checked', 'bills.edit'], ['billed', 'deliveries.assign']] as const).filter(([, p]) => !office && can(c, p)).map(([s]) => s);
   const money = can(c, 'customers.money'), sums = can(c, 'reports.view'), pays = can(c, 'payments.view');
   const ORDERS = `SELECT o.id, o.number, o.date, o.due_date, o.status, c.name FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.kind = 'customer'`;
+  const sumsNow = customerSums(c.env, now);
   const [list, done, people, news, queue, following, counts, sales, days, got, inHand, ledgers] = await Promise.all([
-    alerts(c.env, c.user),
+    alerts(c.env, c.user, sumsNow),
     all(c.env, `SELECT user_id, date(at, '+330 minutes') day, action, count(DISTINCT coalesce(ref_id, id)) n FROM audit WHERE at >= ? AND user_id IS NOT NULL AND (? OR user_id = ?) AND action IN (${marks(WORK)}) GROUP BY 1,2,3`, since, team ? 1 : 0, c.user.id, ...Object.keys(WORK)),
     team ? all(c.env, `SELECT u.id, u.name, u.role, u.job, (SELECT max(at) FROM audit a WHERE a.user_id = u.id) last FROM users u WHERE u.active = 1 ORDER BY u.name`) : [],
     all(c.env, `SELECT a.id, a.at, a.user_name, a.action, a.ref_id, coalesce(o.number, i.number, p.number, d.number) number, o.kind, p.direction, coalesce(c.name, s.name, pr.name, d.place) party, d.kind trip, d.order_id FROM audit a
@@ -46,10 +47,10 @@ export async function dashboard(c: Ctx) {
     sums ? all(c.env, 'SELECT date, sum(total_cents) cents FROM invoices WHERE void = 0 AND date > ? AND date <= ? GROUP BY date', addDays(now, -14), now) : undefined,
     pays ? one(c.env, `SELECT coalesce(sum(CASE WHEN date = ?1 THEN amount_cents END),0) today, coalesce(sum(amount_cents),0) month FROM payments WHERE void = 0 AND direction = 'in' AND method <> 'return' AND coalesce(cheque_status,'') <> 'bounced' AND date >= ?2 AND date <= ?1`, now, month) : undefined,
     pays ? one(c.env, `SELECT count(*) n, coalesce(sum(amount_cents),0) cents FROM payments WHERE void = 0 AND direction = 'in' AND cheque_status = 'in_hand'`) : undefined,
-    money ? customerLedgers(c.env) : null,
+    money ? sumsNow : null,
   ]);
   const mine = done.filter((x) => x.user_id === c.user.id), sum = (l: any[]) => l.reduce((a, x) => a + x.n, 0);
-  const owing = ledgers && [...ledgers].filter(([, l]) => l.balance > 0).sort((a, b) => b[1].balance - a[1].balance);
+  const owing = ledgers && ledgers.filter((l) => l.balance > 0).sort((a, b) => b.balance - a.balance);
   const hears = (n: any) => {
     if (n.trip === 'collect') return can(c, 'deliveries.assign');
     if (n.kind === 'supplier') return can(c, 'buying.view');
@@ -63,6 +64,6 @@ export async function dashboard(c: Ctx) {
     done: { today: [...new Set(Object.values(WORK))].map((label) => ({ label, n: sum(mine.filter((x) => x.day === now && WORK[x.action] === label)) })).filter((x) => x.n), days: Array.from({ length: 7 }, (_, i) => addDays(now, i - 6)).map((day) => ({ day, n: sum(mine.filter((x) => x.day === day)) })) },
     team: team ? people.map((u) => { const l = done.filter((x) => x.user_id === u.id); return { id: u.id, name: u.name, role: (u.role === 'owner' ? 'owner' : u.job) as Role, today: sum(l.filter((x) => x.day === now)), week: sum(l), last: u.last }; }) : undefined,
     sales, days, got, inHand,
-    ...(owing ? { owed: owing.reduce((a, [, l]) => a + l.balance, 0), owingCount: owing.length, top: owing.slice(0, 5).map(([id, l]) => ({ id, balance: l.balance })) } : {}),
+    ...(owing ? { owed: owing.reduce((a, l) => a + l.balance, 0), owingCount: owing.length, top: owing.slice(0, 5).map((l) => ({ id: l.id, balance: l.balance })) } : {}),
   };
 }

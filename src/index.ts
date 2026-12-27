@@ -9,6 +9,7 @@ import * as profit from './profit';
 import * as push from './push';
 import * as bak from './backup';
 import * as drv from './gdrive';
+import * as asst from './assistant';
 export { BackupJob } from './backup';
 import * as camp from './campaigns';
 import { tick } from './sending';
@@ -104,6 +105,11 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', 'drive/connect', 'owner', drv.connectDrive],
   ['GET', 'drive/callback', 'owner', drv.driveCallback],
   ['POST', `drive/${ID}/remove`, 'owner', drv.removeDrive],
+  ['POST', 'assistant', 'any', asst.understand],
+  ['POST', 'assistant/hear', 'any', asst.hear],
+  ['GET', 'assistant/find', 'any', asst.find],
+  ['GET', 'assistant/setup', 'owner', asst.setupInfo],
+  ['PUT', 'assistant/setup', 'owner', asst.saveSetup],
   ['GET', 'push', 'any', push.pushKey],
   ['POST', 'push', 'any', push.subscribe],
 ] as [string, string, Who, Handler][]).map(([m, p, w, h]) => [m, new RegExp(`^/api/${p}$`), w, h]);
