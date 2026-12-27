@@ -34,6 +34,9 @@ CREATE TRIGGER level_move_gone AFTER DELETE ON stock_moves BEGIN
 CREATE TRIGGER level_count_new AFTER INSERT ON stock_counts BEGIN
   INSERT INTO stock_levels (product_id, row_id, col_id, counted_at) VALUES (NEW.product_id, NEW.row_id, NEW.col_id, NEW.at) ON CONFLICT DO UPDATE SET counted_at = max(coalesce(counted_at, ''), excluded.counted_at); END;
 
+-- One ready answer that everybody's home page and reminders share until something is saved (src/dashboard.ts).
+CREATE TABLE kept (key TEXT PRIMARY KEY, mark TEXT NOT NULL, value TEXT NOT NULL);
+
 -- So that the lists and reminders read only the rows they show.
 CREATE INDEX orders_recent ON orders(kind, date);
 CREATE INDEX payments_returns ON payments(created_at) WHERE method = 'return';

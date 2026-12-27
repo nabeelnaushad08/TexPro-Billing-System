@@ -15,9 +15,9 @@ type Tab = 'company' | 'bills' | 'print' | 'maps' | 'reminders' | 'users' | 'voi
 export function Settings() {
   const { owner, can } = useStore(), edit = can('settings.edit'), { q } = useRoute(), [tab, setTab] = useState<Tab>((q.get('tab') as Tab) ?? (edit ? 'company' : 'me'));
   const opts: [Tab, string][] = [['company', 'Company'], ['bills', 'Bills and numbers'], ['print', 'Printing'], ['maps', 'Maps'], ['reminders', 'Reminders'], ['users', 'People'], ['voice', 'Voice assistant'], ['me', 'My password'], ['data', owner ? 'Backup and history' : 'History']];
-  const shown = opts.filter(([k]) => (k === 'company' || k === 'bills' || k === 'maps' ? edit : k === 'users' || k === 'voice' ? owner : k === 'data' ? can('activity.view') : true));
+  const shown = opts.filter(([k]) => (k === 'company' || k === 'bills' || k === 'maps' ? edit : k === 'users' ? owner : k === 'data' ? can('activity.view') : true));
   return <><div className="head"><h1>Settings</h1></div><Tabs v={tab} set={setTab} opts={shown} />
-    {tab === 'company' && edit && <CompanyTab />}{tab === 'bills' && edit && <BillsTab />}{tab === 'print' && <PrintTab />}{tab === 'maps' && edit && <MapsTab />}{tab === 'reminders' && <RemindTab />}{tab === 'users' && owner && <People />}{tab === 'voice' && owner && <AssistantTab />}{tab === 'me' && <MeTab />}{tab === 'data' && can('activity.view') && <DataTab />}</>;
+    {tab === 'company' && edit && <CompanyTab />}{tab === 'bills' && edit && <BillsTab />}{tab === 'print' && <PrintTab />}{tab === 'maps' && edit && <MapsTab />}{tab === 'reminders' && <RemindTab />}{tab === 'users' && owner && <People />}{tab === 'voice' && <AssistantTab />}{tab === 'me' && <MeTab />}{tab === 'data' && can('activity.view') && <DataTab />}</>;
 }
 const sampleBill = (company: Company) => billDoc({ id: '', number: 'TEST', type_key: '', title: 'TEST PRINT', show_company: 1, customer_id: '', order_id: null, date: today(), due_date: null, discount_mode: 'percent', discount_value: 1000, discount_show: 'full', gross_cents: 0, discount_cents: 0, total_cents: 0, notes: '', void: 0, version: 1, lines: [{ sheet_id: null, product_id: null, row_group: null, col_group: null, description: 'Sample item White 30/32/34', unit_label: 'Doz', unit_pcs: 12, pcs: 66, rate_cents: 10000, discountable: 1 }] }, company, blankCustomer('Test customer'));
 

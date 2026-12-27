@@ -1,6 +1,5 @@
-import { type AppEnv, type Ctx, type Handler, HttpError, need, one, ownerOnly, random, sha256, stmt } from './lib';
+import { type AppEnv, type Ctx, type Handler, HttpError, markNow, need, newMark, ownerOnly, sha256 } from './lib';
 import type { Perm } from '../shared/access';
-import { today } from '../shared/calc';
 import * as auth from './auth';
 import * as cat from './catalog';
 import * as ord from './orders';
@@ -20,7 +19,7 @@ import { publicPage } from './page';
 import { hook } from './whatsapp';
 import { type WaBox, unlock } from './vault';
 import * as del from './deliveries';
-import { dashboard } from './dashboard';
+import { alertsFor, dashboard } from './dashboard';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
 // Every address says who may use it: 'any' signed-in person, only the 'owner', or people with (one of) the permissions named.
@@ -99,7 +98,7 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['PUT', 'connections/mail', 'owner', camp.connectMail],
   ['PUT', 'connections/whatsapp', 'owner', camp.connectWhatsapp],
   ['POST', `connections/${ID}/off`, 'owner', camp.disconnect],
-  ['GET', 'alerts', 'any', (c) => mon.alerts(c.env, c.user)],
+  ['GET', 'alerts', 'any', alertsFor],
   ['GET', 'dashboard', 'any', dashboard],
   ['GET', 'reports', 'reports.view', mon.report],
   ['GET', 'reports/profit', 'costs.view', profit.profitReport],
@@ -119,8 +118,6 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', 'assistant', 'any', asst.understand],
   ['POST', 'assistant/hear', 'any', asst.hear],
   ['GET', 'assistant/find', 'any', asst.find],
-  ['GET', 'assistant/setup', 'owner', asst.setupInfo],
-  ['PUT', 'assistant/setup', 'owner', asst.saveSetup],
   ['GET', 'push', 'any', push.pushKey],
   ['POST', 'push', 'any', push.subscribe],
 ] as [string, string, Who, Handler][]).map(([m, p, w, h]) => [m, new RegExp(`^/api/${p}$`), w, h]);
@@ -132,11 +129,7 @@ const routes: [string, RegExp, Who, Handler][] = ([
  * a save here (campaigns going out, the clock) shows within ten minutes.
  */
 const MARKED = /^\/api\/(bootstrap|dashboard|alerts|orders|invoices|payments|expenses|(customers|suppliers)\/balances|stock|stock\/open|deliveries|reports|reports\/profit)$/;
-const tagFor = async (env: AppEnv, req: Request, url: URL) => {
-  const mark = await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = '_mark'`);
-  return (await sha256([mark?.value, today(), Math.floor(Date.now() / 600e3), req.headers.get('cookie'), url.pathname, url.search].join('|'))).slice(0, 32);
-};
-const newMark = (env: AppEnv) => stmt(env, `INSERT INTO settings (key, value) VALUES ('_mark', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, random(8)).run();
+const tagFor = async (env: AppEnv, req: Request, url: URL) => (await sha256([await markNow(env), req.headers.get('cookie'), url.pathname, url.search].join('|'))).slice(0, 32);
 
 async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {
   const path = url.pathname;

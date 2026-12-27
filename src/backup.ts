@@ -9,7 +9,7 @@ import { type Account, accounts, chunkUpload, finishUpload, openUpload } from '.
 import { today } from '../shared/calc';
 
 // Sign-ins and phone addresses are of no use in a restored copy, and the ready-made totals are worked out again from the records. New tables are picked up without any change here.
-const NO_ROWS = new Set(['sessions', 'login_attempts', 'push_subs', 'backups', 'customer_sums', 'stock_levels']);
+const NO_ROWS = new Set(['sessions', 'login_attempts', 'push_subs', 'backups', 'customer_sums', 'stock_levels', 'kept']);
 const NO_COLS: Record<string, string[]> = { users: ['salt', 'hash'] };
 const PART = 250_000, KEEP = 8, CHUNK = 4 * 262_144;
 const q = (s: string) => `"${s.replace(/"/g, '""')}"`;

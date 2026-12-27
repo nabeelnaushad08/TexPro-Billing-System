@@ -1,8 +1,8 @@
 import type { User } from '../shared/types';
-import { isDate } from '../shared/calc';
+import { isDate, today } from '../shared/calc';
 import type { Perm } from '../shared/access';
 
-export type AppEnv = Env & { SETUP_CODE?: string; CAMPAIGN_KEY?: string; TEST_SMTP?: string; TEST_GRAPH?: string; GOOGLE_TEST?: string; CLAUDE_TEST?: string };
+export type AppEnv = Env & { SETUP_CODE?: string; CAMPAIGN_KEY?: string; TEST_SMTP?: string; TEST_GRAPH?: string; GOOGLE_TEST?: string };
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -16,6 +16,18 @@ export async function all<T = any>(env: AppEnv, sql: string, ...binds: unknown[]
 /** Lists open with the newest ones (and whatever is unfinished). ?all=1 asks for the older ones too. */
 export const RECENT = 300;
 export const wantsAll = (c: Ctx) => c.url.searchParams.get('all') === '1';
+/** Changes with every save (src/index.ts), and every ten minutes for what changes by itself. */
+export const markNow = async (env: AppEnv) => `${(await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = '_mark'`))?.value} ${tenMinutes()}`;
+export const tenMinutes = () => `${today()} ${Math.floor(Date.now() / 600e3)}`;
+export const newMark = (env: AppEnv) => stmt(env, `INSERT INTO settings (key, value) VALUES ('_mark', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, random(8)).run();
+/** An answer that is the same for everybody, worked out once for each mark. Take the mark before working it out, never after. */
+export async function kept<T>(env: AppEnv, key: string, mark: string, make: () => Promise<T>): Promise<T> {
+  const old = await one<{ value: string }>(env, 'SELECT value FROM kept WHERE key = ? AND mark = ?', key, mark);
+  if (old) return JSON.parse(old.value);
+  const value = await make();
+  await stmt(env, 'INSERT INTO kept (key, mark, value) VALUES (?,?,?) ON CONFLICT (key) DO UPDATE SET mark = excluded.mark, value = excluded.value', key, mark, JSON.stringify(value)).run();
+  return value;
+}
 /** Joins many pieces in groups of ten, because the database allows only 100 nested steps in one expression. */
 export const joined = (parts: string[], by: string): string => { const g: string[] = []; for (let i = 0; i < parts.length; i += 10) g.push(`(${parts.slice(i, i + 10).join(by)})`); return g.join(by); };
 /** A long list as a ready answer. The database writes the JSON, so the server does not have to read every row. */

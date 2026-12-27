@@ -86,8 +86,6 @@ const when = (d: string, now: string) => {
   return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n === -1 ? 'yesterday' : n < 0 ? `${-n} days ago` : `in ${n} days`;
 };
 
-/** The reminders this person may see. */
-export const alerts = async (env: AppEnv, user: User, sums?: Promise<Sum[]>) => forUser(await allAlerts(env, sums ?? (can({ user }, 'customers.money') ? undefined : Promise.resolve([]))), user);
 export const forUser = (list: Alert[], user: User) => list.filter((a) => (!a.user || a.user === user.id) && (a.need.length ? can({ user }, ...a.need) : user.role === 'owner'));
 
 /** Every reminder there is, each saying who it is for. */

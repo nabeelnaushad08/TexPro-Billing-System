@@ -30,7 +30,7 @@ test('what customers owe never drifts from the bills and payments', async () => 
     () => pays.length && q(`UPDATE payments SET cheque_status = ? WHERE id = ? AND method = 'cheque'`, pick(['in_hand', 'deposited', 'cleared', 'bounced']), pick(pays)),
     () => q('UPDATE customers SET opening_cents = ? WHERE id = ?', rnd(9000) - 4000, pick(custs)),
     () => rnd(4) || (pays.length && q('DELETE FROM payments WHERE id = ?', pick(pays))),
-    () => { if (rnd(4)) return; const id = 'c' + ++n; custs.push(id); q('INSERT INTO customers (id, name, opening_cents) VALUES (?,?,?)', id, id, rnd(100)); },
+    () => { if (rnd(4)) return; const id = 'new' + ++n; custs.push(id); q('INSERT INTO customers (id, name, opening_cents) VALUES (?,?,?)', id, id, rnd(100)); },
   ];
   for (let round = 0; round < 400; round++) {
     for (let k = 1 + rnd(4); k > 0; k--) pick(ops)();

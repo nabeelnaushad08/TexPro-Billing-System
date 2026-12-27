@@ -40,7 +40,6 @@
     "wrangler": "4.172.1"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.25.0",
     "@fontsource-variable/libre-franklin": "^6.0.0",
     "jspdf": "^4.2.1",
     "leaflet": "^1.9.4",
