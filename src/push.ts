@@ -37,6 +37,12 @@ async function send(env: AppEnv, endpoint: string): Promise<boolean> {
   return r.ok;
 }
 
+/** Wakes one person's devices, for example when a delivery is given to them. Never stops the work that caused it. */
+export async function notify(env: AppEnv, userId: string) {
+  const subs = await all<{ endpoint: string }>(env, 'SELECT endpoint FROM push_subs WHERE user_id = ? LIMIT 5', userId);
+  await Promise.all(subs.map((s) => send(env, s.endpoint).catch((e) => console.error('Reminder failed', e))));
+}
+
 export async function remind(env: AppEnv, urgentOnly: boolean, kind?: string) {
   const list = (await allAlerts(env)).filter((a) => (!urgentOnly || a.level === 'now') && (!kind || a.kind === kind));
   if (!list.length) return;

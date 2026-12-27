@@ -24,6 +24,7 @@ Rules worth keeping:
 - A sale whose cost is not known is left out of the profit and reported as missing, never counted as profit.
 - Bills and payments are cancelled, never deleted. Before a bill is changed, a full copy goes to `invoice_versions`.
 - A bill made from an order changes the order's boxes with it, and stock moves by the difference, so all three always agree.
+- A delivery person gets only the deliveries given to them. What they collect becomes a payment once the office has it in hand, never before.
 - Balances are worked out from the bills and payments each time, not stored.
 - Campaign messages are marked as sending before they go. One that may already have gone is reported, never sent again.
 - A person who presses Stop gets no campaign on any channel. Only that person can undo it.
@@ -48,6 +49,8 @@ Open http://localhost:8787. Put `SETUP_CODE=anything` in `.dev.vars` to make the
 
     npm test                          the arithmetic
     npm run test:api                  the server rules, on a throwaway database
+    node test/run.mjs deliveries      deliveries and who may see them (build first)
+    node test/run.mjs deliveries-ui   a delivery from the office to the phone and back (build first)
     npm run test:ui                   the real screens, in the installed Chrome
     npm run test:roles                one login of each kind, and what each may open
     npm run test:campaigns            campaigns, with pretend mail and WhatsApp services

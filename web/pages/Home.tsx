@@ -5,6 +5,7 @@ import type { Alert } from '../../shared/types';
 import { quoteOf } from '../quotes';
 import { A, Loading, useLoad, useStore } from '../store';
 import { Badge, Icon, OrderBadge, Rs } from '../ui';
+import { MyDeliveries } from './Deliveries';
 
 interface Order { id: string; number: string; date: string; due_date: string | null; status: string; name: string }
 interface Dash {
@@ -67,7 +68,7 @@ export function Home() {
   return <><Hero d={l.data} />
     <div className="quick">{QUICK.filter(([, , , p]) => can(p)).slice(0, office ? 4 : 5).map(([to, t, i]) => <A key={to} to={to}><Icon n={i} />{t}</A>)}</div>
     <Loading of={l}>{() => {
-      const d = l.data!, urgent = d.alerts.filter((a) => a.level === 'now'), soon = d.alerts.filter((a) => a.level === 'soon'), shown = new Set(d.alerts.map((a) => a.link)), queue = d.queue.filter((o) => !shown.has('/orders/' + o.id));
+      const d = l.data!, list = d.alerts.filter((a) => !a.user), urgent = list.filter((a) => a.level === 'now'), soon = list.filter((a) => a.level === 'soon'), shown = new Set(d.alerts.map((a) => a.link)), queue = d.queue.filter((o) => !shown.has('/orders/' + o.id));
       const days = Array.from({ length: 14 }, (_, i) => addDays(now, i - 13)), val = (k: string) => d.days?.find((x) => x.date === k)?.cents ?? 0, left = (a: Alert) => a.amount !== undefined && <span className="strong"><Rs v={a.amount} /></span>;
       return <>
         {urgent.length > 0 && <section className="panel flush urgent"><h2><Icon n="alarm" />Do these now<span className="count">{urgent.length}</span></h2><div className="tasks">{urgent.map((a, i) => <Task key={i} red to={a.link} title={a.text} detail={a.detail} right={left(a)} />)}</div></section>}
@@ -78,9 +79,8 @@ export function Home() {
           {d.inHand && <A to="/cheques"><span>Cheques in hand</span><b>{formatMoney(d.inHand.cents)}</b><span>{d.inHand.n} {d.inHand.n === 1 ? 'cheque' : 'cheques'}</span></A>}
         </div>}
         <div className="two"><div>
-          {/* DELIVERIES: <MyDeliveries /> goes here for people with deliveries.do */}
-          {role === 'delivery' ? !urgent.length && !d.following?.length && <section className="panel empty"><p className="strong">No deliveries for you right now</p><p className="muted">When a delivery is given to you it shows here.</p></section>
-            : <section className="panel flush"><h2>{office ? 'Coming up' : 'Waiting for you'}</h2><div className="tasks">
+          {can('deliveries.do') && <MyDeliveries quiet={role !== 'delivery'} changed={l.reload} />}
+          {role !== 'delivery' && <section className="panel flush"><h2>{office ? 'Coming up' : 'Waiting for you'}</h2><div className="tasks">
               {soon.map((a, i) => <Task key={'s' + i} to={a.link} title={a.text} detail={a.detail} right={<>{left(a)}<Badge c="amber">Soon</Badge></>} />)}
               {queue.map((o) => <Task key={o.id} to={'/orders/' + o.id} title={`${NEXT[o.status]} for ${o.name}, ${o.number}`} detail={wait(o, now)} right={<Badge>Pending</Badge>} />)}
               {!soon.length && !queue.length && <p className="empty muted">{urgent.length ? 'Nothing else is waiting.' : 'Nothing is waiting. You are up to date.'}</p>}</div></section>}
