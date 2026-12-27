@@ -5,6 +5,7 @@ import { get, newId, post, put } from '../api';
 import { billDoc, methodName, unitTotals } from '../docs';
 import { print } from '../print';
 import { SheetGrid } from '../SheetGrid';
+import { boxLabel, oneSize, SizesPicker } from '../Boxes';
 import { Preview, Share, useCopies, usePaper } from '../Share';
 import { A, Loading, nav, unsaved, useLoad, useStore, useUnsaved } from '../store';
 import { Badge, billState, Check, Combo, CustomerPick, Do, F, Icon, isBad, Modal, MoneyIn, PercentIn, QtyIn, Seg, Text } from '../ui';
@@ -32,16 +33,17 @@ export function BillPage({ id }: { id: string }) {
 }
 type BillData = Invoice & { customer_balance: number | null; order_number: string | null; paid_cents: number };
 function BillView({ i, l }: { i: BillData; l: { reload: () => void; set: (d: BillData) => void } }) {
-  const { boot, can } = useStore(), id = i.id, [pay, setPay] = useState(false), log = useLoad<any[]>(`activity?ref=${id}`), copies = useCopies();
+  const { boot, can } = useStore(), id = i.id, [pay, setPay] = useState<false | 'cash' | 'return'>(false), log = useLoad<any[]>(`activity?ref=${id}`), copies = useCopies();
   const olds = useLoad<InvoiceVersion[]>(i.version > 1 ? `invoices/${id}/versions` : null), [seen, setSeen] = useState<InvoiceVersion | null>(null);
   const c = boot.customers.find((x) => x.id === i.customer_id)!, [t, col] = billState(i, today()), left = i.total_cents - i.paid_cents;
   const doc = useMemo(() => billDoc(i, boot.company, c), [i, c]);
   return <>
     <div className="head"><h1 className="grow">{i.number} <Badge c={col}>{t}</Badge></h1>
-      {!i.void && <>{can('bills.edit') && <A className="btn" to={`/bills/${id}/edit`}>Edit bill</A>}{left > 0 && can('payments.edit') && <button className="btn" onClick={() => setPay(true)}>Receive payment</button>}</>}
+      {!i.void && <>{can('bills.edit') && <A className="btn" to={`/bills/${id}/edit`}>Edit bill</A>}{left > 0 && can('payments.edit') && <button className="btn" onClick={() => setPay('cash')}>Receive payment</button>}{can('payments.edit') && <button className="btn" onClick={() => setPay('return')}>Goods returned</button>}</>}
       {!i.void && can('bills.cancel') && <Do className="btn danger" done="Bill cancelled" ask={`Cancel bill ${i.number}? It stays in the records marked as cancelled${i.order_id ? ', and its order can be billed again' : ''}.`} act={async () => l.set(await post(`invoices/${id}/void`, { reason: '' }))}>Cancel bill</Do>}
     </div>
     <div className="panel"><Share kind="bill" copies={copies} doc={() => doc} phone={c.whatsapp || c.phone} email={c.email} message={`${i.number}, ${niceDate(i.date)}. Total Rs ${formatMoney(i.total_cents)}.`} /></div>
+    {!!i.unplaced?.length && <p className="note" style={{ marginBottom: 16 }}>The stock did not go down for {i.unplaced.join(', ')}, because the sizes are not chosen. {can('bills.edit') && <A to={`/bills/${id}/edit`}>Choose the sizes</A>}</p>}
     <div className="two"><Preview doc={doc} kind="bill" />
       <div><section className="panel"><h2><A to={'/customers/' + c.id}>{c.name}</A></h2><div className="stack">
         <div className="row"><span style={{ flex: 1 }}>This bill</span><b>{formatMoney(i.total_cents)}</b></div><div className="row"><span style={{ flex: 1 }}>Paid</span><b>{formatMoney(i.paid_cents)}</b></div>{i.payments!.map((p) => <div key={p.id} className="row small muted"><span style={{ flex: 1 }}>{p.number}, {niceDate(p.date)}, {methodName(p.method).toLowerCase()} {p.cheque_no} <ChequeBadge p={p as any} /></span><span>{formatMoney(p.amount_cents)}</span></div>)}<div className="row"><span style={{ flex: 1 }}>Left on this bill</span><b>{formatMoney(i.void ? 0 : left)}</b></div>
@@ -52,7 +54,7 @@ function BillView({ i, l }: { i: BillData; l: { reload: () => void; set: (d: Bil
         {!!log.data?.length && <section className="panel"><h2>History</h2><History rows={log.data} /></section>}
         {!!olds.data?.length && <section className="panel"><h2>Before it was changed</h2><p className="small muted" style={{ marginBottom: 10 }}>Every earlier version of this bill is kept.</p><div className="stack small">{olds.data.map((v) => <div key={v.version} className="row"><span style={{ flex: 1 }}>{v.number}, {v.data.customer.name}, Rs {formatMoney(v.data.total_cents)}<br /><span className="muted">until {new Date(v.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}, changed by {v.user_name}</span></span><button className="btn sm" onClick={() => setSeen(v)}>See it</button></div>)}</div></section>}</div></div>
     {seen && <OldVersion v={seen} close={() => setSeen(null)} />}
-    {pay && <Modal title="Receive payment" close={() => setPay(false)}><PaymentForm direction="in" party={c.id} invoice={{ id: i.id, number: i.number, left }} done={() => { setPay(false); l.reload(); }} /></Modal>}
+    {pay && <Modal title={pay === 'return' ? 'Goods returned' : 'Receive payment'} wide={pay === 'return'} close={() => setPay(false)}><PaymentForm method={pay} direction="in" party={c.id} invoice={{ id: i.id, number: i.number, left }} done={() => { setPay(false); l.reload(); }} /></Modal>}
   </>;
 }
 
@@ -77,7 +79,7 @@ const billed = (s: Sheet): Cell[] => s.cells.filter((c) => found(c) > 0).map((c)
 /** old = the bill being edited and from = the order it was made of. order = the order a new bill is made from. */
 function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; from?: Order; order?: Order; sheetIds?: string[]; customer: string | null }) {
   const [grids, setGrids] = useState<Record<string, Cell[]>>(() => Object.fromEntries((from?.sheets ?? []).filter((s) => s.invoice_id === old?.id).map((s) => [s.id, billed(s)])));
-  const [open, setOpen] = useState<Sheet | null>(null), [movePay, setMovePay] = useState(true), [shop, setShop] = useState<Customer | null>(null), copies = useCopies(), [paper] = usePaper('bill');
+  const [sizing, setSizing] = useState<string | null>(null), [open, setOpen] = useState<Sheet | null>(null), [movePay, setMovePay] = useState(true), [shop, setShop] = useState<Customer | null>(null), copies = useCopies(), [paper] = usePaper('bill');
   const { boot, toast, can, reload } = useStore(), [iid] = useState(() => old?.id ?? newId()), [dirty, setDirty] = useState(!!order);
   const types = boot.billTypes.filter((t) => t.active || t.key === old?.type_key);
   const terms = (cid: string | null): Partial<Head> => {
@@ -143,6 +145,13 @@ function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; 
     if (andPrint) await print(billDoc(r, boot.company, c!), paper, copies);
   };
 
+  /** Which sizes a line takes from the stock. Order sheets already say it box by box. */
+  const sizesOf = (l: Draft) => {
+    const p = l.sheet_id ? undefined : boot.products.find((x) => x.id === l.product_id);
+    if (!p?.track_stock || oneSize(p.layout, l.row_group, l.col_group)) return null;
+    return <button type="button" className="link small" style={{ textAlign: 'left', marginTop: 4 }} aria-label={'Sizes of ' + l.description} onClick={() => setSizing(l.key)}>{l.boxes?.length ? `Sizes: ${l.boxes.map((b) => `${boxLabel(p.layout, b.r, b.c)}: ${formatQty(b.pcs, l.unit_pcs)}`).join(', ')}` : 'Choose the sizes, so the stock goes down'}</button>;
+  };
+  const sized = lines.find((l) => l.key === sizing), sizedProduct = boot.products.find((x) => x.id === sized?.product_id);
   return <>
     <div className="head"><h1 className="grow">{old ? `Edit bill ${old.number}` : order ? `Bill for order ${order.number}` : 'New bill'}</h1>{order && <A className="btn" to={'/orders/' + order.id}>Back to order</A>}</div>
     <div className="panel cols">
@@ -159,8 +168,8 @@ function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; 
       {lines.map((l) => {
         const k = used.indexOf(l), changed = l.product_id && l.rate_cents !== null && !isBad(l.rate_cents) && l.rate_cents !== l.std;
         return <tr key={l.key}>
-          <td>{l.sheet_id ? <Text v={l.description} set={(description) => set(l.key, { description })} aria-label="Description" /> : <Combo v={l.description} placeholder="Choose or type an item" opts={opts} free={(description) => set(l.key, { description, product_id: null, row_group: null, col_group: null, std: null })} pick={(p) => { const [pid, rg, cg] = p.id.split('|'), pr = boot.products.find((x) => x.id === pid)!, u = boot.units.find((x) => x.key === pr.unit_key) ?? boot.units[0], std = rateOf(special, pid, rg, cg); set(l.key, { description: p.label, product_id: pid, row_group: rg, col_group: cg, std, rate_cents: std as number, unit_label: u.label, unit_pcs: u.pcs, discountable: pr.discountable, mine: false }); }} />}</td>
-          <td>{l.sheet_id ? <div style={{ padding: '8px 0' }}><b>{formatQty(l.pcs, l.unit_pcs)}</b> {l.unit_label}{from && <> <button type="button" className="link small" aria-label={'Change quantity of ' + l.description} onClick={() => setOpen(from.sheets.find((s) => s.id === l.sheet_id)!)}>Change</button></>}</div> : <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}><QtyIn unit={l.unit_pcs} v={l.pcs} set={(pcs) => set(l.key, { pcs: pcs as number })} aria-label="Quantity" /><select className="in" style={{ width: 82 }} aria-label="Unit" value={l.unit_label} onChange={(e) => { const u = boot.units.find((x) => x.label === e.target.value)!; set(l.key, { unit_label: u.label, unit_pcs: u.pcs }); }}>{[...new Set([...boot.units.map((u) => u.label), l.unit_label])].map((u) => <option key={u}>{u}</option>)}</select></div>}</td>
+          <td>{l.sheet_id ? <Text v={l.description} set={(description) => set(l.key, { description })} aria-label="Description" /> : <Combo v={l.description} placeholder="Choose or type an item" opts={opts} free={(description) => set(l.key, { description, product_id: null, row_group: null, col_group: null, std: null, boxes: null })} pick={(p) => { const [pid, rg, cg] = p.id.split('|'), pr = boot.products.find((x) => x.id === pid)!, u = boot.units.find((x) => x.key === pr.unit_key) ?? boot.units[0], std = rateOf(special, pid, rg, cg); set(l.key, { description: p.label, product_id: pid, row_group: rg, col_group: cg, std, rate_cents: std as number, unit_label: u.label, unit_pcs: u.pcs, discountable: pr.discountable, mine: false, boxes: null }); }} />}{sizesOf(l)}</td>
+          <td>{l.sheet_id ? <div style={{ padding: '8px 0' }}><b>{formatQty(l.pcs, l.unit_pcs)}</b> {l.unit_label}{from && <> <button type="button" className="link small" aria-label={'Change quantity of ' + l.description} onClick={() => setOpen(from.sheets.find((s) => s.id === l.sheet_id)!)}>Change</button></>}</div> : <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}><QtyIn unit={l.unit_pcs} v={l.pcs} set={(pcs) => set(l.key, { pcs: pcs as number, ...(pcs !== l.pcs && { boxes: null }) })} aria-label="Quantity" /><select className="in" style={{ width: 82 }} aria-label="Unit" value={l.unit_label} onChange={(e) => { const u = boot.units.find((x) => x.label === e.target.value)!; set(l.key, { unit_label: u.label, unit_pcs: u.pcs }); }}>{[...new Set([...boot.units.map((u) => u.label), l.unit_label])].map((u) => <option key={u}>{u}</option>)}</select></div>}</td>
           <td><MoneyIn v={l.rate_cents} set={(v) => set(l.key, { rate_cents: v as number, mine: true })} aria-label={'Rate for ' + l.description} placeholder="Rate" />
             {changed && can('prices.special', 'products.edit') && <select className="in small" style={{ marginTop: 5, minHeight: 34, padding: 4 }} aria-label="Keep this rate" value={l.keep} onChange={(e) => set(l.key, { keep: e.target.value })}><option value="">This bill only</option>{can('prices.special') && <option value="customer">Always for this shop</option>}{can('products.edit') && <option value="standard">New standard price</option>}</select>}</td>
           <td className="num strong" style={{ paddingTop: 15 }}>{k >= 0 && sum ? formatMoney(sum.lines[k].amount) : ''}</td>
@@ -179,6 +188,7 @@ function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; 
     <div className="panel"><F label="Note printed on the bill"><textarea className="in" value={h.notes} onChange={(e) => up({ notes: e.target.value })} /></F></div>
     {can('customers.money') && !!c?.credit_limit_cents && (!old || moved) && sum && <CreditCheck cid={c.id} limit={c.credit_limit_cents} add={sum.total} />}
     <div className="bar"><b style={{ fontSize: '1.15rem' }}>Rs {formatMoney(sum?.total ?? 0)}</b><span className="grow" />{!ready && used.length > 0 && <span className="muted small">Fill in every quantity and rate</span>}<Do className="btn big" disabled={!ready} act={() => save(true)}>Save and print</Do><Do className="btn main-btn big" disabled={!ready} act={() => save()}>{old ? 'Save changes' : 'Save bill'}</Do></div>
+    {sized && sizedProduct && <SizesPicker p={sizedProduct} rg={sized.row_group!} cg={sized.col_group!} unit={sized.unit_pcs} unitLabel={sized.unit_label} start={sized.boxes ?? []} want={sized.pcs} close={() => setSizing(null)} done={(boxes, pcs) => { set(sized.key, { boxes, pcs }); setSizing(null); }} />}
     {open && <SheetBox s={open} start={grids[open.id] ?? billed(open)} on={!!grids[open.id]} close={() => setOpen(null)} put={(cells) => putSheet(open, cells)} />}
     {shop && <Modal title="Customer details" wide close={() => setShop(null)}><CustomerForm start={shop} done={() => setShop(null)} /></Modal>}
   </>;

@@ -42,6 +42,7 @@ try {
   await speak('received 100 cash from Sample'); await says(/^Which one/); await p.screenshot({ path: out + '/which.png' }); await hear('the second one'); await says(/^Save 100 rupees in cash received from Sample St?h?ore?p?/); await hear('no'); ok('asks which one when names are alike');
 
   // a page with unsaved work is never left
+  await speak('how many Senorita do we have'); await says(/Stock is not counted for Senorita yet/);
   await p.goto(base + '/orders/new?customer=v-one'); await p.getByRole('button', { name: 'Senorita', exact: true }).click(); await p.getByLabel('Senorita White H/L 32', { exact: true }).fill('2');
   await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await hear('open bills'); await says(/not saved/); assert.equal(new URL(p.url()).pathname, '/orders/new');
   await p.getByRole('button', { name: 'Save order' }).click(); await p.waitForURL(/\/orders\/(?!new)/); await speak('check this order'); await says(/^Order .*Sample Shop/); ok('unsaved work stays, and "this order" is the one on the screen');

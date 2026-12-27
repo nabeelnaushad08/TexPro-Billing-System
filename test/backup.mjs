@@ -37,6 +37,9 @@ try {
   await ok('POST', 'setup', { code: 'test-code', username: 'boss', name: 'Boss', key: K });
   const note = `Quote ' double " line\nbreak, සිංහල தமிழ் 😀`;
   await ok('PUT', 'customers/odd', { name: "O'Neil & Sons", contact: '', town: '', phone: '', whatsapp: '', email: '', address: note, discount_bp: 0, discount_show: 'full', bill_type: 'company', credit_days: 0, credit_limit_cents: 0, opening_cents: -5, notes: note, active: 1 });
+  // Product pictures of the largest size that is allowed, added the way the system does it.
+  const jpg = (n) => { const x = Buffer.from(crypto.getRandomValues(new Uint8Array(65000))), y = Buffer.concat(Array(7).fill(x)).subarray(0, n); y.set([0xff, 0xd8, 0xff]); y.set([0xff, 0xd9], n - 2); return Buffer.from(y); }, small = jpg(39_999), large = jpg(399_999);
+  const { picture } = await ok('PUT', 'products/senorita/picture', { small: small.toString('base64'), large: large.toString('base64') });
   let b = await finished((await ok('POST', 'backups')).id);
   assert.equal(b.status, 'ok', JSON.stringify(b)); assert(b.rows > 1000); assert.deepEqual(b.drive, []);
   // Two asked for at once: they never run together. (The local stand-in for Workflows may simply make the second one wait.)
@@ -72,8 +75,9 @@ try {
     const r2 = await send('setup', { code: 'test-code', username: 'boss', name: 'Boss', key: K }), c2 = r2.headers.get('set-cookie').split(';')[0]; assert.equal(r2.status, 200);
     assert.equal((await send('setup', { code: 'test-code', username: 'thief', name: 'X', key: K })).status, 409);
     for (const p of ['customers/odd', 'orders/so100', 'invoices/si100', 'customers/balances', 'payments']) assert.deepEqual(await (await fetch(base2 + '/api/' + p, { headers: { cookie: c2 } })).json(), await ok('GET', p), p);
+    for (const [size, want] of [['small', small], ['large', large]]) { const x = await fetch(`${base2}/api/pictures/senorita/${size}/${picture}`, { headers: { cookie: c2 } }); assert.equal(x.status, 200); assert(Buffer.from(await x.arrayBuffer()).equals(want), `the ${size} picture changed`); }
   } finally { if (process.platform === 'win32') execFileSync('taskkill', ['/T', '/F', '/PID', String(sys2.pid)], { stdio: 'ignore' }); else sys2.kill(); }
-  step('a second system runs on the restored copy, and shows the same customers, orders, bills and payments');
+  step('a second system runs on the restored copy, and shows the same customers, orders, bills, payments and product pictures');
 
   assert.equal((await go('PUT', 'drive', { client: 'nope', secret: 'x' })).status, 400);
   await ok('PUT', 'drive', { client: 'test.apps.googleusercontent.com', secret: 'test-secret' });

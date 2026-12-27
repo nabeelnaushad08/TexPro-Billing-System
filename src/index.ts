@@ -5,6 +5,8 @@ import * as cat from './catalog';
 import * as ord from './orders';
 import * as inv from './invoices';
 import * as mon from './money';
+import * as stk from './stock';
+import * as pic from './pictures';
 import * as profit from './profit';
 import * as push from './push';
 import * as bak from './backup';
@@ -30,6 +32,9 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', 'users', 'owner', auth.listUsers],
   ['PUT', `users/${ID}`, 'owner', auth.saveUser],
   ['PUT', `products/${ID}`, 'products.edit', cat.saveProduct],
+  ['PUT', `products/${ID}/picture`, 'products.edit', pic.savePicture],
+  ['POST', `products/${ID}/picture/remove`, 'products.edit', pic.removePicture],
+  ['GET', `pictures/${ID}/(small|large)/${ID}`, pic.SEES_PRODUCTS, pic.getPicture],
   ['GET', 'customers/balances', 'customers.money', cat.customerBalances],
   ['GET', `customers/${ID}`, 'customers.view', cat.customerDetail],
   ['PUT', `customers/${ID}`, 'customers.edit', cat.saveCustomer],
@@ -43,6 +48,10 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', `orders/${ID}`, ['orders.view', 'buying.view'], ord.getOrder],
   ['PUT', `orders/${ID}`, ['orders.edit', 'orders.check', 'buying.edit'], ord.saveOrder],
   ['POST', `orders/${ID}/status`, ['orders.cancel', 'deliveries.assign', 'buying.edit'], ord.setOrderStatus],
+  ['GET', 'stock', 'stock.view', stk.stock],
+  ['GET', 'stock/open', 'stock.view', stk.openStock],
+  ['GET', `stock/${ID}/history`, 'stock.view', stk.stockHistory],
+  ['POST', `stock/${ID}/count`, 'stock.count', stk.countStock],
   ['GET', `orders/${ID}/deliveries`, ['orders.view', 'buying.view', 'deliveries.assign'], del.orderDeliveries],
   ['GET', 'deliveries', ['deliveries.do', 'deliveries.assign'], del.listDeliveries],
   ['GET', 'delivery-people', 'deliveries.assign', del.deliveryPeople],
@@ -55,8 +64,6 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', 'delivery-items/waiting', 'payments.edit', del.waitingItems],
   ['POST', `delivery-items/${ID}/receive`, ['deliveries.assign', 'payments.edit'], del.receiveItem],
   ['POST', 'place', ['customers.edit', 'suppliers.edit', 'deliveries.assign'], del.resolvePlace],
-  ['GET', 'stock', 'stock.view', ord.stock],
-  ['POST', `stock/${ID}/count`, 'stock.count', ord.countStock],
   ['GET', 'invoices', 'bills.view', inv.listInvoices],
   ['GET', `invoices/${ID}`, 'bills.view', inv.getInvoice],
   ['PUT', `invoices/${ID}`, 'bills.edit', inv.saveInvoice],
@@ -64,6 +71,8 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', `invoices/${ID}/void`, 'bills.cancel', inv.voidInvoice],
   ['GET', 'payments', ['payments.view', 'suppliers.money'], mon.listPayments],
   ['PUT', `payments/${ID}`, ['payments.edit', 'suppliers.money'], mon.savePayment],
+  ['GET', `payments/${ID}/goods`, ['payments.view', 'suppliers.money'], stk.getGoods],
+  ['POST', `payments/${ID}/goods`, ['payments.edit', 'suppliers.money'], stk.saveGoods],
   ['POST', `payments/${ID}/void`, 'payments.remove', mon.voidPayment],
   ['POST', `payments/${ID}/cheque`, ['payments.edit', 'suppliers.money'], mon.chequeStatus],
   ['PUT', `supplier-bills/${ID}`, 'suppliers.money', mon.saveSupplierBill],
@@ -166,7 +175,8 @@ export default {
       res = Response.json({ error: known ? e.message : 'Something went wrong on the server. Nothing was changed. Please try again.' }, { status: known ? e.status : 500 });
     }
     res = new Response(res.body, res);
-    res.headers.set('cache-control', 'no-store');
+    // Only a product picture says for itself that the device may keep it.
+    if (!res.ok || !res.headers.has('cache-control')) res.headers.set('cache-control', 'no-store');
     res.headers.set('x-content-type-options', 'nosniff');
     return res;
   },

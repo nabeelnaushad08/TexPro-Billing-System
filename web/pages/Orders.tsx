@@ -3,6 +3,7 @@ import { formatQty, found, niceDate, summarise, today } from '../../shared/calc'
 import type { Cell, Order, PriceRow, Product, Sheet } from '../../shared/types';
 import { get, newId, post, put } from '../api';
 import { orderDoc, unitTotals } from '../docs';
+import { Pic, PicZoom, ProductPick } from '../Picture';
 import { Share } from '../Share';
 import { OrderDeliveries } from './Deliveries';
 import { cellOf, type Mode, SheetGrid, SheetSummary } from '../SheetGrid';
@@ -50,7 +51,7 @@ function Editor({ start, isNew, replace }: { start: Order; isNew?: boolean; repl
   useEffect(() => { if (o.customer_id && can('prices.view')) get(`customers/${o.customer_id}/prices`).then(setSpecial, () => {}); else setSpecial([]); }, [o.customer_id]);
   const change = (c: Partial<Order>) => { const n = { ...o, ...c }; setO(n); setDirty(true); if (isNew) localStorage.setItem(DRAFT + o.kind, JSON.stringify(n)); };
   const setSheet = (sid: string, c: Partial<Sheet>) => change({ sheets: o.sheets.map((s) => (s.id === sid ? { ...s, ...c } : s)) });
-  const sheet = o.sheets.find((s) => s.id === at) ?? o.sheets[0], product = boot.products.find((p) => p.id === sheet?.product_id);
+  const sheet = o.sheets.find((s) => s.id === at) ?? o.sheets[0], product = boot.products.find((p) => p.id === sheet?.product_id), pictured = o.sheets.map((s) => boot.products.find((p) => p.id === s.product_id)), anyPic = pictured.some((p) => p?.picture);
   const add = (p: Product) => {
     const u = boot.units.find((x) => x.key === p.unit_key) ?? boot.units[0], had = o.sheets.find((s) => s.product_id === p.id && !s.invoice_id);
     if (had) { setAt(had.id); setAdding(false); return; }
@@ -92,6 +93,11 @@ function Editor({ start, isNew, replace }: { start: Order; isNew?: boolean; repl
     localStorage.setItem(DRAFT + 'customer', JSON.stringify({ ...o, id: newId(), number: '', date: today(), due_date: null, status: 'open', version: 0, notes: `Balance of ${o.number}`, sheets }));
     nav('/orders/new');
   };
+  const stillToCome = () => {
+    const sheets = o.sheets.map((s) => ({ ...s, id: newId(), cells: s.cells.filter((c) => c.s !== null && c.s < c.o).map((c) => ({ r: c.r, c: c.c, o: c.o - c.s!, s: null })) })).filter((s) => s.cells.length);
+    localStorage.setItem(DRAFT + 'supplier', JSON.stringify({ ...o, id: newId(), number: '', date: today(), due_date: null, status: 'open', version: 0, notes: `Balance of ${o.number}`, sheets }));
+    nav('/buying/new');
+  };
   const toBill = o.sheets.filter((s) => !s.invoice_id && s.cells.some((c) => found(c) > 0)), pick = toBill.filter((s) => !skip.includes(s.id));
   const goBill = (r: Order) => nav(`/bills/new?order=${r.id}&sheets=${pick.map((s) => s.id).join(',')}`);
   const unchecked = o.sheets.reduce((a, s) => a + s.cells.filter((c) => c.o > 0 && c.s === null).length, 0);
@@ -117,16 +123,17 @@ function Editor({ start, isNew, replace }: { start: Order; isNew?: boolean; repl
 
     <div className="row" style={{ marginBottom: 14 }}>
       <div className="chips" style={{ flex: 1 }}>
-        {o.sheets.map((s) => { const t = summarise(s.layout, s.cells.filter((c) => !Number.isNaN(c.o) && !Number.isNaN(c.s as number)), mode === 'order' ? (c) => c.o : found).total; return <button key={s.id} className={'chip' + (s.id === sheet?.id ? ' on' : '') + (t ? ' has' : '')} onClick={() => setAt(s.id)}>{s.title}{t > 0 && <small>{formatQty(t, s.unit_pcs)} {s.unit_label}</small>}{s.invoice_id && ' ✓'}</button>; })}
-        {!closed && may.edit && o.status !== 'received' && (o.sheets.length ? <button className="chip" onClick={() => setAdding(true)}>+ Add sheet</button> : boot.products.filter((p) => p.active).map((p) => <button key={p.id} className="chip" onClick={() => add(p)}>{p.name}</button>))}
+        {o.sheets.map((s, i) => { const t = summarise(s.layout, s.cells.filter((c) => !Number.isNaN(c.o) && !Number.isNaN(c.s as number)), mode === 'order' ? (c) => c.o : found).total; return <button key={s.id} className={'chip' + (s.id === sheet?.id ? ' on' : '') + (t ? ' has' : '') + (anyPic ? ' withpic' : '')} onClick={() => setAt(s.id)}>{anyPic && <Pic p={pictured[i]} side={34} />}{s.title}{t > 0 && <small>{formatQty(t, s.unit_pcs)} {s.unit_label}</small>}{s.invoice_id && ' ✓'}</button>; })}
+        {!closed && may.edit && o.status !== 'received' && (o.sheets.length ? <button className="chip" onClick={() => setAdding(true)}>+ Add sheet</button> : <ProductPick list={boot.products.filter((p) => p.active)} pick={add} />)}
       </div>
       {canCheck && may.edit && o.status !== 'billed' && <Seg label="Sheet view" v={mode} set={setMode} opts={[['order', buy ? 'Ordered' : 'Order'], ['check', buy ? 'Received' : 'Check items']]} />}
     </div>
     {!o.sheets.length && <p className="note blue">Choose a sheet above to start{buy ? <>, or <Do className="link" act={fill}>fill it from customer orders that are waiting</Do></> : ''}.</p>}
-    {adding && <Modal title="Add a sheet" close={() => setAdding(false)}><div className="chips">{boot.products.filter((p) => p.active).map((p) => <button key={p.id} className="chip" onClick={() => add(p)}>{p.name}</button>)}</div></Modal>}
+    {adding && <Modal title="Add a sheet" close={() => setAdding(false)}><ProductPick list={boot.products.filter((p) => p.active)} pick={add} /></Modal>}
 
     {sheet && <section className="panel">
       <div className="row" style={{ marginBottom: 14 }}>
+        <PicZoom key={sheet.product_id} p={product} side={72} />
         {locked ? <p style={{ flex: 1 }}>Billed on {can('bills.view') ? <A to={'/bills/' + sheet.invoice_id}>{sheet.invoice_number}</A> : sheet.invoice_number}</p> : <>
           {mode !== 'view' && may.edit && <Seg label="Count in" v={sheet.unit_label} set={(k) => { const u = boot.units.find((x) => x.label === k)!; setSheet(sheet.id, { unit_label: u.label, unit_pcs: u.pcs }); }} opts={[...new Map([...boot.units.map((u) => [u.label, u.label] as [string, string]), [sheet.unit_label, sheet.unit_label] as [string, string]])]} />}
           {mode === 'check' && <><button className="btn" onClick={() => setSheet(sheet.id, { cells: sheet.cells.map((c) => (c.o > 0 && c.s === null ? { ...c, s: c.o } : c)) })}>{sheet.cells.some((c) => c.s !== null) ? 'All the rest are here' : 'All are here'}</button><span className="muted small">Tap a number when it is all there, or type how many you have.</span></>}
@@ -141,6 +148,8 @@ function Editor({ start, isNew, replace }: { start: Order; isNew?: boolean; repl
     </section>}
 
     {missing.length > 0 && !buy && <section className="panel"><h2>Not available</h2><p>{missing.map(({ s, c }) => `${s.title} ${s.layout.rows.find((r) => r.id === c.r)?.label} ${s.layout.cols.find((r) => r.id === c.c)?.label}: ${formatQty(c.o - c.s!, s.unit_pcs)} ${s.unit_label}`).join('; ')}</p>{!dirty && may.edit && <p style={{ marginTop: 10 }}><button className="btn sm" onClick={backorder}>Make a new order for these</button></p>}</section>}
+    {missing.length > 0 && buy && o.status === 'received' && <section className="panel"><h2>Did not arrive</h2><p>{missing.map(({ s, c }) => `${s.title} ${s.layout.rows.find((r) => r.id === c.r)?.label} ${s.layout.cols.find((r) => r.id === c.c)?.label}: ${formatQty(c.o - c.s!, s.unit_pcs)} ${s.unit_label}`).join('; ')}. Only what really came was added to the stock.</p>{!dirty && may.edit && <p style={{ marginTop: 10 }}><button className="btn sm" onClick={stillToCome}>Make a new buying order for these</button></p>}</section>}
+    {!!sheet && !!product?.track_stock && !closed && sheet.cells.some((c) => (c.o > 0 || !!c.s) && sheet.layout.rows.find((r) => r.id === c.r)?.blank) && <p className="note" style={{ marginBottom: 16 }}>The row you wrote in by hand is not in the stock count. To count it, add it as a row on the {sheet.title} sheet in Products.</p>}
     {!isNew && !dirty && party && <section className="panel"><h2>{buy ? 'Send this order sheet' : 'Print or send this order sheet'}</h2><Share kind="sheet" doc={() => orderDoc(o, boot.company, party)} phone={party.whatsapp || party.phone} email={party.email} message={buy ? `Order ${o.number} from ${boot.company.name}, ${total}.` : `Your order ${o.number} with ${boot.company.name}, ${total}.`} />
       {buy && may.edit && o.status === 'open' && <p style={{ marginTop: 12 }}><Do act={() => step('sent')}>I have sent it</Do></p>}</section>}
     {!buy && !dirty && !isNew && toBill.length > 1 && o.status === 'checked' && can('bills.edit') && <section className="panel"><h2>Sheets to put on this bill</h2><p className="muted" style={{ marginBottom: 6 }}>Untick a sheet to bill it separately.</p>{toBill.map((s) => <Check key={s.id} on={!skip.includes(s.id)} set={(v) => setSkip(v ? skip.filter((x) => x !== s.id) : [...skip, s.id])}>{s.title}</Check>)}</section>}

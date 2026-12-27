@@ -1,7 +1,8 @@
 import { type AppEnv, type Ctx, HttpError, all, arr, audit, bump, can, date, id, int, list, mustHaveChanged, need, nextNumber, one, oneOf, optDate, optId, save, stmt, str } from './lib';
 import { checkLayout } from './catalog';
 import type { Cell, Layout, Order, Sheet } from '../shared/types';
-import { today } from '../shared/calc';
+import { found } from '../shared/calc';
+import { addMoves, correction } from './stock';
 
 export async function listOrders(c: Ctx) {
   const kind = oneOf(c.url.searchParams.get('kind'), ['customer', 'supplier'] as const, 'Kind');
@@ -76,12 +77,6 @@ function checkSheet(v: any): Sheet {
   return { id: id(v.id), product_id: id(v.product_id), title: str(v.title, 'Sheet name', 80, true), layout, unit_label: str(v.unit_label, 'Unit', 12, true), unit_pcs: int(v.unit_pcs, 'Unit', 1, 100000), cells };
 }
 
-const purchaseMoves = (c: Ctx, oid: string) => stmt(c.env, `
-  INSERT INTO stock_moves (product_id, row_id, col_id, pcs, reason, ref_id, date, created_by)
-  SELECT os.product_id, oc.row_id, oc.col_id, coalesce(oc.supplied_pcs, oc.ordered_pcs), 'purchase', ?1, ?2, ?3
-  FROM order_cells oc JOIN order_sheets os ON os.id = oc.sheet_id JOIN products p ON p.id = os.product_id
-  WHERE os.order_id = ?1 AND p.track_stock = 1 AND oc.row_id NOT LIKE 'blank%' AND coalesce(oc.supplied_pcs, oc.ordered_pcs) > 0`, oid, today(), c.user.id);
-
 export async function saveOrder(c: Ctx) {
   const oid = id(c.params[0]);
   const kind = oneOf(c.body.kind, ['customer', 'supplier'] as const, 'Kind');
@@ -118,10 +113,14 @@ export async function saveOrder(c: Ctx) {
   if (old) list.splice(1, 0, mustHaveChanged(c.env));
   if (!old) list.push(bump(c.env, kind === 'customer' ? 'order' : 'purchase'));
   if (kind === 'supplier') {
-    // Stock goes in when goods are received. Saving a received order again replaces its earlier entry.
-    const had = old?.status === 'received' && !!(await one(c.env, `SELECT 1 FROM stock_moves WHERE ref_id = ? LIMIT 1`, oid));
-    if (old) list.push(stmt(c.env, `DELETE FROM stock_moves WHERE ref_id = ? AND reason = 'purchase'`, oid));
-    if (status === 'received' && (old?.status !== 'received' || had)) list.push(purchaseMoves(c, oid));
+    // Stock goes in when goods are received. Correcting a received order later moves only the difference.
+    if (old?.status === 'received' && status !== 'received') throw new HttpError(409, 'These goods are already received. Correct the quantities instead.');
+    if (status === 'received') {
+      const was = old?.status === 'received' ? (await loadOrder(c.env, oid)).sheets : [];
+      const boxes = (l: Sheet[], sign: number) => l.flatMap((s) => s.cells.map((x) => ({ p: s.product_id, r: x.r, c: x.c, pcs: sign * found(x) })));
+      const now = boxes(sheets.map((x) => x.s), 1);
+      list.push(was.length ? addMoves(c, await correction(c.env, oid, [...boxes(was, -1), ...now], 'in'), 'purchase', oid, 'Corrected') : addMoves(c, now, 'purchase', oid));
+    }
   }
   list.push(audit(c, old ? (old.status === status ? 'Changed order' : `Order marked ${status}`) : 'Made order', '', oid));
   await save(c.env, list);
@@ -158,29 +157,4 @@ export async function waiting(c: Ctx) {
     WHERE o.kind = 'customer' AND o.status IN ('open','checked') AND oc.row_id NOT LIKE 'blank%'
       AND NOT EXISTS (SELECT 1 FROM invoice_sheets x WHERE x.sheet_id = os.id)
     GROUP BY 1,2,3 HAVING sum(oc.ordered_pcs) > 0`);
-}
-
-export async function stock(c: Ctx) {
-  return all(c.env, 'SELECT product_id, row_id r, col_id c, sum(pcs) pcs FROM stock_moves GROUP BY 1,2,3');
-}
-/** Saves a shelf count: writes the difference between the count and what the system thought. */
-export async function countStock(c: Ctx) {
-  const pid = id(c.params[0]);
-  const p = await one(c.env, 'SELECT name, layout FROM products WHERE id = ?', pid);
-  if (!p) throw new HttpError(404, 'Product not found');
-  const l: Layout = JSON.parse(p.layout);
-  const cells = arr(c.body.cells, 'Boxes', 5000).map((x) => {
-    if (!l.rows.some((r) => r.id === x.r) || !l.cols.some((r) => r.id === x.c)) throw new HttpError(400, 'A box does not belong to this sheet');
-    return { r: x.r, c: x.c, n: int(x.pcs, 'Quantity', 0, 1e7) };
-  });
-  await save(c.env, [
-    stmt(c.env, `INSERT INTO stock_moves (product_id, row_id, col_id, pcs, reason, date, created_by)
-      SELECT ?1, r, c, n - have, 'count', ?3, ?4 FROM (
-        SELECT json_extract(value,'$.r') r, json_extract(value,'$.c') c, json_extract(value,'$.n') n,
-          (SELECT coalesce(sum(pcs), 0) FROM stock_moves m WHERE m.product_id = ?1 AND m.row_id = json_extract(value,'$.r') AND m.col_id = json_extract(value,'$.c')) have
-        FROM json_each(?2)) WHERE n <> have`, pid, JSON.stringify(cells), today(), c.user.id),
-    stmt(c.env, 'UPDATE products SET track_stock = 1 WHERE id = ?', pid),
-    audit(c, 'Counted stock', p.name, pid),
-  ]);
-  return { ok: true };
 }

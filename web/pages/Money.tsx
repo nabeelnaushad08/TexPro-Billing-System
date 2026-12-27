@@ -1,28 +1,32 @@
 import { useState, type ReactNode } from 'react';
-import { daysBetween, formatMoney, niceDate, today } from '../../shared/calc';
-import type { ChequeStatus, Payment } from '../../shared/types';
+import { daysBetween, formatMoney, formatQty, niceDate, today } from '../../shared/calc';
+import type { Box, ChequeStatus, Payment } from '../../shared/types';
 import type { Perm } from '../../shared/access';
 import { newId, post, put } from '../api';
 import { methodName, receiptDoc } from '../docs';
+import { boxLabel, ReturnedGoods, type ReturnItem, unitOf } from '../Boxes';
 import { Share, useCopies } from '../Share';
 import { A, Loading, useLoad, useStore } from '../store';
 import { Badge, csv, CustomerPick, Do, F, isBad, Modal, MoneyIn, Rs, Tabs, Text } from '../ui';
 
-export function PaymentForm({ direction, party, invoice, done }: { direction: 'in' | 'out'; party?: string; invoice?: { id: string; number: string; left: number }; done: () => void }) {
-  const { boot, toast } = useStore(), [pid] = useState(newId), [f, set] = useState({ party: party ?? '', date: today(), method: 'cash' as Payment['method'], amount: invoice?.left ?? (null as number | null), cheque_no: '', bank: '', cheque_date: '', notes: '' });
-  const up = (c: Partial<typeof f>) => set({ ...f, ...c }), inn = direction === 'in';
+export function PaymentForm({ direction, party, invoice, done, method }: { direction: 'in' | 'out'; party?: string; method?: Payment['method']; invoice?: { id: string; number: string; left: number }; done: () => void }) {
+  const { boot, toast } = useStore(), [pid] = useState(newId), [f, set] = useState({ party: party ?? '', date: today(), method: method ?? ('cash' as Payment['method']), amount: method === 'return' ? null : invoice?.left ?? (null as number | null), cheque_no: '', bank: '', cheque_date: '', notes: '' });
+  const [goods, setGoods] = useState<ReturnItem[] | null>(null), back = f.method === 'return';
+  const up = (c: Partial<typeof f>) => set((x) => ({ ...x, ...c })), inn = direction === 'in';
   return <form className="stack" onSubmit={(e) => e.preventDefault()}>
     {!party && <F label={inn ? 'Customer' : 'Supplier'}>{inn ? <CustomerPick id={f.party || null} set={(p) => up({ party: p })} /> : <select className="in" value={f.party} onChange={(e) => up({ party: e.target.value })}><option value="">Choose</option>{boot.suppliers.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}</F>}
-    <div className="cols"><F label="Amount (Rs)" hint={invoice ? `For bill ${invoice.number}` : inn ? 'Goes to the oldest bills first' : undefined}><MoneyIn v={f.amount} set={(amount) => up({ amount })} autoFocus /></F><F label="Date"><Text type="date" v={f.date} set={(date) => up({ date })} /></F></div>
+    <div className="cols"><F label="Amount (Rs)" hint={invoice ? `For bill ${invoice.number}` : inn ? 'Goes to the oldest bills first' : undefined}><MoneyIn v={f.amount} set={(amount) => up({ amount })} disabled={back && !!goods?.length} autoFocus /></F><F label="Date"><Text type="date" v={f.date} set={(date) => up({ date })} /></F></div>
     <F label="How"><select className="in" value={f.method} onChange={(e) => up({ method: e.target.value as Payment['method'] })}><option value="cash">Cash</option><option value="cheque">Cheque</option><option value="bank">Bank transfer</option><option value="return">Goods returned</option></select></F>
+    {back && (f.party ? <ReturnedGoods key={f.party} inn={inn} party={f.party} invoice={invoice?.id} set={(items, sum) => { setGoods(items); if (items?.length !== 0) up({ amount: sum || null }); }} /> : <p className="note blue">Choose the {inn ? 'customer' : 'supplier'} first.</p>)}
     {f.method === 'cheque' && <div className="cols"><F label="Cheque number"><Text v={f.cheque_no} set={(cheque_no) => up({ cheque_no })} inputMode="numeric" /></F><F label="Date on the cheque"><Text type="date" v={f.cheque_date} set={(cheque_date) => up({ cheque_date })} /></F></div>}
     {(f.method === 'cheque' || f.method === 'bank') && <F label="Bank"><Text v={f.bank} set={(bank) => up({ bank })} /></F>}
     <F label="Note"><Text v={f.notes} set={(notes) => up({ notes })} /></F>
     <div className="row end"><Do className="btn main-btn" act={async () => {
       if (!f.party) throw new Error(inn ? 'Choose the customer' : 'Choose the supplier');
+      if (back && !goods) throw new Error('Type what came back and its value, or tick that there are no goods to record');
       if (!f.amount || isBad(f.amount)) throw new Error('Type the amount');
       if (f.method === 'cheque' && (!f.cheque_no || !f.cheque_date)) throw new Error('A cheque needs its number and date');
-      await put('payments/' + pid, { direction, [inn ? 'customer_id' : 'supplier_id']: f.party, invoice_id: invoice?.id ?? null, date: f.date, method: f.method, amount_cents: f.amount, cheque_no: f.cheque_no, bank: f.bank, cheque_date: f.cheque_date, notes: f.notes });
+      await put('payments/' + pid, { direction, [inn ? 'customer_id' : 'supplier_id']: f.party, invoice_id: invoice?.id ?? null, date: f.date, method: f.method, amount_cents: f.amount, cheque_no: f.cheque_no, bank: f.bank, cheque_date: f.cheque_date, notes: f.notes, ...(back && (goods!.length ? { items: goods } : { no_goods: true })) });
       toast(inn ? 'Payment saved' : 'Payment to supplier saved'); done();
     }}>Save payment</Do></div>
   </form>;
@@ -76,8 +80,15 @@ export function PaymentView({ p, close }: { p: Payment; close: () => void }) {
   const { boot } = useStore(), copies = useCopies(), log = useLoad<any[]>('activity?ref=' + p.id), who = p.customer_id ? boot.customers.find((c) => c.id === p.customer_id) : boot.suppliers.find((s) => s.id === p.supplier_id);
   if (!who) return null;
   return <Modal title={p.number} close={close} wide><p style={{ marginBottom: 14 }}>{who.name}: Rs {formatMoney(p.amount_cents)}, {methodName(p.method).toLowerCase()}{p.cheque_no && ` ${p.cheque_no}${p.bank ? `, ${p.bank}` : ''}, dated ${niceDate(p.cheque_date)}`}, {p.direction === 'in' ? 'received' : 'given'} {niceDate(p.date)}. {p.notes}</p>
+    {p.method === 'return' && <Goods p={p} />}
     {p.void ? <p className="note red">This payment was removed.</p> : <Share kind="bill" copies={copies} doc={() => receiptDoc(p, boot.company, who, null)} phone={who.whatsapp || who.phone} email={who.email} message={`${p.number}: Rs ${formatMoney(p.amount_cents)}, ${niceDate(p.date)}.`} />}
     {!!log.data?.length && <><h3 style={{ margin: '18px 0 8px' }}>History</h3><History rows={log.data} /></>}</Modal>;
+}
+function Goods({ p }: { p: Payment }) {
+  const { boot } = useStore(), l = useLoad<{ goods: string | null; items: { product_id: string; description: string; pcs: number; value_cents: number; damaged: number; boxes: Box[] }[] }>(`payments/${p.id}/goods`);
+  if (!l.data) return null;
+  return <div className="stack small" style={{ marginBottom: 14 }}>{l.data.items.map((x, i) => { const pr = boot.products.find((y) => y.id === x.product_id), u = pr ? unitOf(pr, boot.units) : boot.units[0]; return <div key={i} className="row"><span style={{ flex: 1 }}><b>{x.description}</b>{x.damaged ? ', damaged' : ''}: {x.boxes.map((b) => `${pr ? boxLabel(pr.layout, b.r, b.c) : ''} ${formatQty(b.pcs, u.pcs)} ${u.label}`).join(', ')}</span><span>{formatMoney(x.value_cents)}</span></div>; })}
+    {l.data.goods === 'none' && <p className="muted">No goods were recorded with this.</p>}{!l.data.goods && <p className="muted">Nobody has said what came back.</p>}</div>;
 }
 export const History = ({ rows, more }: { rows: any[]; more?: (x: any) => ReactNode }) => <div className="stack small">{rows.map((x) => <div key={x.id}>{x.action} <span className="muted">{x.detail && `${x.detail}, `}{x.user_name}, {new Date(x.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</span>{more?.(x)}</div>)}</div>;
 

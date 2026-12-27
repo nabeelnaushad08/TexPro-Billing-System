@@ -4,6 +4,7 @@ import type { CompanyPart, Layout, Product } from '../shared/types';
 import type { Perm } from '../shared/access';
 import { customerLedgers, customerSums, supplierLedgers } from './ledger';
 import { companyOf, formatMoney, formatPercent, today } from '../shared/calc';
+import { SEES_PRODUCTS } from './pictures';
 import { withCost } from './profit';
 import { point } from './deliveries';
 import { round } from '../shared/place';
@@ -26,7 +27,7 @@ export async function bootstrap(c: Ctx) {
     all(c.env, `SELECT key, value FROM settings WHERE key IN ('company','units','prefs','maps')`),
     all(c.env, 'SELECT * FROM bill_types ORDER BY sort, key'),
     all(c.env, 'SELECT * FROM counters'),
-    can(c, 'orders.view', 'bills.view', 'stock.view', 'buying.view', 'prices.view') ? products(c.env) : [],
+    can(c, ...SEES_PRODUCTS) ? products(c.env) : [],
     can(c, 'customers.view') ? all(c.env, 'SELECT * FROM customers ORDER BY name COLLATE NOCASE') : [],
     can(c, 'suppliers.view') ? all(c.env, 'SELECT * FROM suppliers ORDER BY name COLLATE NOCASE') : [],
   ]);
@@ -115,6 +116,12 @@ export async function saveProduct(c: Ctx) {
     .filter((p) => (p.price !== null || p.list !== null) && layout.rowGroups.some((g) => g.id === p.rg) && layout.colGroups.some((g) => g.id === p.cg));
   const before = new Map((await all(c.env, 'SELECT row_group rg, col_group cg, cost_cents cost FROM prices WHERE product_id = ?', pid)).map((x) => [`${x.rg}|${x.cg}`, x.cost]));
   const moved = prices.filter((p) => (before.get(`${p.rg}|${p.cg}`) ?? null) !== p.cost).length;
+  // A size that still has stock cannot be taken off the sheet, or those pieces would drop out of sight.
+  const left = (await all(c.env, 'SELECT row_id r, col_id c FROM stock_moves WHERE product_id = ? GROUP BY 1,2 HAVING sum(pcs) <> 0', pid)).filter((x) => !layout.rows.some((r) => r.id === x.r) || !layout.cols.some((k) => k.id === x.c));
+  if (left.length) {
+    const was: Layout = JSON.parse((await one(c.env, 'SELECT layout FROM products WHERE id = ?', pid)).layout), gone = left.filter((x) => was.rows.some((r) => r.id === x.r) && was.cols.some((k) => k.id === x.c));
+    if (gone.length) throw new HttpError(409, `${was.rows.find((r) => r.id === gone[0].r)!.label} ${was.cols.find((k) => k.id === gone[0].c)!.label} still has stock. Count it as 0 on the Stock page before taking it off the sheet.`);
+  }
   await save(c.env, [
     stmt(c.env, `INSERT INTO products (id, name, category, supplier_id, unit_key, layout, discountable, low_pcs, sort, active, buy_discount_bp) VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT (id) DO UPDATE SET name = excluded.name, category = excluded.category, supplier_id = excluded.supplier_id, unit_key = excluded.unit_key,

@@ -6,6 +6,7 @@ import type { Perm } from '../shared/access';
 import type { Alert } from '../shared/types';
 import { get, newId, post, put } from './api';
 import { type Boot, nav, unsaved } from './store';
+import { every } from './pages/Stock';
 import { ORDER_STATUS, billState } from './ui';
 
 export interface Reply {
@@ -112,7 +113,12 @@ export async function carryOut(a: Action, w: World): Promise<Reply> {
       if (a.kind === 'product') {
         if (!can('stock.view')) return NOT_YOU;
         const { one, some } = match(a.name ?? '', boot.products.filter((p) => p.active));
-        const tell = async (p: { id: string; name: string }) => { const n = (await get<any[]>('stock')).filter((x) => x.product_id === p.id).reduce((s, x) => s + x.pcs, 0); return at('/stock?p=' + p.id, `${p.name}: ${n < 0 ? 'minus ' : ''}${formatQty(Math.abs(n), 12)} dozen in stock.`); };
+        const tell = async (p: Boot['products'][number]) => {
+          if (!p.track_stock) return at('/stock?p=' + p.id, `Stock is not counted for ${p.name} yet. Count what is in the store once, on this page.`);
+          const l = every(p, await get('stock')), n = l.reduce((s, x) => s + x.pcs, 0), u = boot.units.find((x) => x.key === p.unit_key) ?? boot.units[0], k = (s: string) => l.filter((x) => x.state === s).length;
+          const notes = [k('low') && `${many(k('low'), 'size')} running low`, k('none') && `${many(k('none'), 'size')} finished`, k('wrong') && `${many(k('wrong'), 'size')} to count again`, k('new') && `${many(k('new'), 'size')} not counted yet`].filter(Boolean);
+          return at('/stock?p=' + p.id, `${p.name}: ${n < 0 ? 'minus ' : ''}${formatQty(Math.abs(n), u.pcs)} ${u.label.toLowerCase()} in stock.${notes.length ? ` ${notes.join(', ')}.` : ''}`);
+        };
         return one ? tell(one) : some.length ? { say: `Which one: ${some.map((x) => x.name).join(', or ')}?`, pick: some.map((x) => ({ label: x.name, run: () => tell(x) })) } : { say: `I cannot find a product called ${a.name}.` };
       }
       if (a.kind === 'order' && a.ref === 'this' && location.pathname.startsWith('/bills/')) a.kind = 'bill';

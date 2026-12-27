@@ -2,11 +2,12 @@
 import { type AppEnv, type Ctx, HttpError, all, audit, bump, can, date, id, int, list, need, nextNumber, one, oneOf, optId, save, stmt, str } from './lib';
 import { addDays, daysBetween, formatMoney, niceDate, today } from '../shared/calc';
 import { type Sum, customerSums, supplierLedgers } from './ledger';
+import { broughtIn, lowStock, returnedGoods, undoMoves } from './stock';
 import { backupTrouble } from './backup';
 import { deliveryAlerts } from './deliveries';
 import type { Alert, User } from '../shared/types';
 
-const PAY_COLS = ['id', 'number', 'direction', 'customer_id', 'supplier_id', 'invoice_id', 'date', 'method', 'amount_cents', 'cheque_no', 'bank', 'cheque_date', 'cheque_status', 'status_date', 'notes', 'void', 'created_by', 'created_at', 'party_name', 'invoice_number'];
+const PAY_COLS = ['id', 'number', 'direction', 'customer_id', 'supplier_id', 'invoice_id', 'date', 'method', 'amount_cents', 'cheque_no', 'bank', 'cheque_date', 'cheque_status', 'status_date', 'notes', 'goods', 'void', 'created_by', 'created_at', 'party_name', 'invoice_number'];
 /** ?method=cheque gives every cheque ever, so an old one never drops off the list. */
 export const listPayments = (c: Ctx) => list(c.env, PAY_COLS, `
   SELECT p.*, coalesce(c.name, s.name) party_name, i.number invoice_number FROM payments p
@@ -22,11 +23,15 @@ export async function savePayment(c: Ctx) {
   const inv = dir === 'in' ? optId(b.invoice_id, 'Bill') : null, amount = int(b.amount_cents, 'Amount', 1);
   if (inv && !(await one(c.env, 'SELECT 1 FROM invoices WHERE id = ? AND customer_id = ? AND void = 0', inv, customer))) throw new HttpError(400, 'That bill does not belong to this customer');
   const key = dir === 'in' ? 'receipt' : 'voucher';
+  // Goods returned say what came back, so the stock can follow. Without it the return is listed on the Stock page until someone says.
+  const goods = method !== 'return' ? null : b.no_goods === true ? 'none' : b.items ? 'items' : null;
+  const back = goods === 'items' ? await returnedGoods(c, pid, dir, inv, amount, b.items) : [];
   await save(c.env, [
-    stmt(c.env, `INSERT INTO payments (id, number, direction, customer_id, supplier_id, invoice_id, date, method, amount_cents, cheque_no, bank, cheque_date, cheque_status, status_date, notes, created_by)
-      VALUES (?, ${nextNumber}, ?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, pid, key, dir, customer, supplier, inv, date(b.date, 'Date'), method, amount,
+    stmt(c.env, `INSERT INTO payments (id, number, direction, customer_id, supplier_id, invoice_id, date, method, amount_cents, cheque_no, bank, cheque_date, cheque_status, status_date, notes, created_by, goods)
+      VALUES (?, ${nextNumber}, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, pid, key, dir, customer, supplier, inv, date(b.date, 'Date'), method, amount,
       cheque ? str(b.cheque_no, 'Cheque number', 40, true) : null, cheque || method === 'bank' ? str(b.bank, 'Bank', 80) : null, cheque ? date(b.cheque_date, 'Cheque date') : null,
-      cheque ? 'in_hand' : null, cheque ? date(b.date, 'Date') : null, str(b.notes, 'Notes', 500), c.user.id),
+      cheque ? 'in_hand' : null, cheque ? date(b.date, 'Date') : null, str(b.notes, 'Notes', 500), c.user.id, goods),
+    ...back,
     bump(c.env, key),
     audit(c, dir === 'in' ? 'Received payment' : 'Paid supplier', formatMoney(amount) + (cheque ? `, cheque ${b.cheque_no} dated ${niceDate(b.cheque_date as string)}` : ''), pid),
   ]);
@@ -36,7 +41,7 @@ export async function voidPayment(c: Ctx) {
   const pid = id(c.params[0]);
   const p = await one(c.env, 'SELECT number, amount_cents, cheque_no FROM payments WHERE id = ?', pid);
   if (!p) throw new HttpError(404, 'Payment not found');
-  await save(c.env, [stmt(c.env, 'UPDATE payments SET void = 1 WHERE id = ?', pid), audit(c, 'Removed payment', [`${p.number}, ${formatMoney(p.amount_cents)}`, p.cheque_no && `cheque ${p.cheque_no}`, str(c.body.reason, 'Reason', 300)].filter(Boolean).join(', '), pid)]);
+  await save(c.env, [stmt(c.env, 'UPDATE payments SET void = 1 WHERE id = ?', pid), undoMoves(c, pid, 'Return removed'), audit(c, 'Removed payment', [`${p.number}, ${formatMoney(p.amount_cents)}`, p.cheque_no && `cheque ${p.cheque_no}`, str(c.body.reason, 'Reason', 300)].filter(Boolean).join(', '), pid)]);
   return { ok: true };
 }
 const CHEQUE: Record<string, string> = { in_hand: 'in hand', deposited: 'banked', cleared: 'passed', bounced: 'returned' };
@@ -90,15 +95,15 @@ export async function allAlerts(env: AppEnv, sums?: Promise<Sum[]>): Promise<Ale
   const now = today();
   const prefs = JSON.parse((await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'prefs'`))?.value ?? '{}');
   const ahead = addDays(now, prefs.chequeDays ?? 3);
-  const [cheques, orders, owed, low, hand, stuck] = await Promise.all([
+  const [cheques, orders, owed, low, brought, hand, stuck] = await Promise.all([
     all(env, `SELECT p.id, p.direction, p.cheque_no, p.bank, p.cheque_date, p.amount_cents, coalesce(c.name, s.name) name FROM payments p
       LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id
       WHERE p.method = 'cheque' AND p.void = 0 AND p.cheque_status = 'in_hand' AND p.cheque_date <= ? ORDER BY p.cheque_date`, ahead),
     all(env, `SELECT o.id, o.number, o.date, o.due_date, o.status, c.name FROM orders o JOIN customers c ON c.id = o.customer_id
       WHERE o.kind = 'customer' AND o.status IN ('open','checked','billed') AND NOT (o.status = 'billed' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id AND d.status IN ('new','assigned','accepted','on_way','arrived','failed'))) AND (o.due_date <= ? OR o.date <= ?) ORDER BY coalesce(o.due_date, o.date)`, addDays(now, 1), addDays(now, -2)),
     sums ?? customerSums(env, now),
-    all(env, `SELECT p.id, p.name, count(*) n FROM (SELECT product_id, sum(pcs) pcs FROM stock_moves GROUP BY product_id, row_id, col_id) m
-      JOIN products p ON p.id = m.product_id WHERE p.active = 1 AND p.low_pcs > 0 AND m.pcs <= p.low_pcs GROUP BY p.id`),
+    lowStock(env),
+    broughtIn(env),
     all(env, `SELECT c.id, c.name, c.prices, count(*) n FROM campaign_sends s JOIN campaign_runs r ON r.id = s.run_id JOIN campaigns c ON c.id = r.campaign_id WHERE s.status = 'hand' AND r.status = 'sending' GROUP BY c.id`),
     all(env, `SELECT c.id, c.name, c.prices, r.problem FROM campaign_runs r JOIN campaigns c ON c.id = r.campaign_id WHERE r.status = 'sending' AND r.problem <> ''
       UNION SELECT c.id, c.name, c.prices, c.problem FROM campaigns c WHERE c.problem <> '' AND c.status IN ('scheduled','done') AND c.send_at > ?
@@ -118,7 +123,14 @@ export async function allAlerts(env: AppEnv, sums?: Promise<Sum[]>): Promise<Ale
   }
   if (trouble) out.push({ need: [], kind: 'backup', level: 'now', link: '/settings?tab=data', text: 'Check the backup', detail: trouble });
   for (const l of owed) if (l.late) out.push({ need: ['customers.money'], kind: 'overdue', level: 'soon', link: `/customers/${l.id}`, amount: l.overdue, text: `Collect from ${l.name}`, detail: `${l.late} ${l.late === 1 ? 'bill' : 'bills'} past the due date` });
-  for (const p of low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${p.n} ${p.n === 1 ? 'size' : 'sizes'} at or under the low level` });
+  const sizes = (n: number) => `${n} ${n === 1 ? 'size' : 'sizes'}`;
+  for (const p of low) {
+    // The low level is the owner's choice for each item. Without one there is nothing to remind about.
+    if (p.low_pcs > 0 && p.low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${sizes(p.low)} at or under the low level${p.empty ? `, ${p.empty} of them finished` : ''}` });
+    if (p.wrong) out.push({ need: ['stock.count'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `Count ${p.name} again`, detail: `${sizes(p.wrong)} sold more than the system had` });
+  }
+  for (const d of brought.pickups) out.push({ need: ['buying.edit'], kind: 'stock', level: 'now', link: d.order_id ? `/buying/${d.order_id}` : '/buying', text: `Take in the goods from ${d.place}`, detail: `${d.order_number ?? d.number} was collected. Stock goes up when you receive it` });
+  for (const r of brought.returns) out.push({ need: ['payments.edit'], kind: 'stock', level: 'now', link: `/customers/${r.customer_id}`, text: `Record the return from ${r.place}`, detail: `${r.number}: ${r.notes}` });
   out.push(...await deliveryAlerts(env));
   for (const h of hand) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });
   for (const h of stuck) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `${h.name} needs you`, detail: h.problem });

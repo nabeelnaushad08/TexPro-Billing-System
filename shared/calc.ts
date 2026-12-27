@@ -7,6 +7,9 @@ function mulDiv(a: number, b: number, d: number): number {
   return Number((BigInt(a) * BigInt(b) * 2n + BigInt(d)) / (2n * BigInt(d)));
 }
 
+/** The part of an amount that belongs to n of its pcs pieces. */
+export const calcReturnValue = (cents: number, n: number, pcs: number) => mulDiv(cents, n, pcs);
+
 /** What one piece really costs: the supplier's price less the supplier's discount, in hundredths of a percent. */
 export const netCost = (list: number | null, discountBp: number) => (list === null ? null : mulDiv(list, 10000 - discountBp, 10000));
 
