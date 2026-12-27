@@ -4,7 +4,13 @@
   "main": "./src/index.ts",
   "compatibility_date": "2026-11-01",
   // 02:30 UTC is 8:00 in the morning in Sri Lanka: the daily reminders. 08:30 UTC is 14:00: urgent work still waiting. Every minute: campaigns that are due.
-  "triggers": { "crons": ["30 2 * * *", "30 8 * * *", "* * * * *"] },
+  // 20:30 UTC on Saturday is 2:00 on Sunday morning in Sri Lanka: makes the weekly backup.
+  "triggers": { "crons": ["30 2 * * *", "30 8 * * *", "30 20 * * SAT", "* * * * *"] },
+  // The database is in Singapore, so the server runs beside it: one long trip for each request instead of several.
+  "placement": { "region": "aws:ap-southeast-1" },
+  "ai": { "binding": "AI" },
+  "kv_namespaces": [{ "binding": "BACKUPS", "id": "fc0afe5f83b94ffbb987017e4db7385a" }],
+  "workflows": [{ "name": "texpro-backup", "binding": "BACKUP_JOB", "class_name": "BackupJob" }],
   "observability": { "enabled": true },
   "assets": {
     "directory": "./dist/",

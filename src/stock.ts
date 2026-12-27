@@ -139,14 +139,27 @@ export async function unplaced(env: AppEnv, invoice: string | null = null) {
   const bills = lines.filter((l) => groupBoxes(prods.get(l.product_id)!.layout, l.row_group, l.col_group).some((b) => { const k = last.get(at({ p: l.product_id, ...b })); return k && k < l.at; }));
   return { bills: bills.map(({ at: _, ...l }) => l), returns };
 }
+/** Goods a delivery person brought that the office has not taken in: supplier goods until the buying order is received, returns until the return is recorded.
+ *  A pickup or return with nothing to tie it to is taken as done once a later buying order or return of the same party is in, and is let go after 30 days. */
+export async function broughtIn(env: AppEnv) {
+  const old = "strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')";
+  const [pickups, returns] = await Promise.all([
+    all(env, `SELECT d.id, d.number, d.place, d.parcels, d.done_at at, d.order_id, o.number order_number FROM deliveries d LEFT JOIN orders o ON o.id = d.order_id WHERE d.kind = 'collect' AND d.status = 'done'
+      AND CASE WHEN d.order_id IS NOT NULL THEN o.status IN ('open','sent') ELSE d.done_at >= ${old} AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.supplier_id = d.supplier_id AND x.status = 'received' AND x.created_at >= d.created_at) END ORDER BY d.done_at`),
+    all(env, `SELECT i.id, d.number, d.place, i.notes, i.at, d.customer_id FROM delivery_items i JOIN deliveries d ON d.id = i.delivery_id WHERE i.kind = 'return' AND d.customer_id IS NOT NULL AND i.at >= ${old}
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.customer_id = d.customer_id AND p.method = 'return' AND p.void = 0 AND p.created_at >= i.at) ORDER BY i.at`),
+  ]);
+  return { pickups, returns };
+}
+
 export async function openStock(c: Ctx) {
-  const [u, packed] = await Promise.all([
-    unplaced(c.env),
+  const [u, brought, packed] = await Promise.all([
+    unplaced(c.env), broughtIn(c.env),
     // Billed but not delivered: already out of the count, though the goods may still be standing in the store.
     all(c.env, `SELECT os.product_id, oc.row_id r, oc.col_id c, sum(coalesce(oc.supplied_pcs, oc.ordered_pcs)) pcs FROM order_cells oc JOIN order_sheets os ON os.id = oc.sheet_id JOIN invoice_sheets x ON x.sheet_id = os.id
       JOIN orders o ON o.id = os.order_id WHERE o.status IN ('billed','checked') AND oc.row_id NOT LIKE 'blank%' GROUP BY 1,2,3 HAVING pcs > 0`),
   ]);
-  return { bills: can(c, 'bills.view') ? u.bills : [], returns: u.returns.filter((x) => can(c, x.direction === 'in' ? 'payments.view' : 'suppliers.money')), packed };
+  return { bills: can(c, 'bills.view') ? u.bills : [], returns: u.returns.filter((x) => can(c, x.direction === 'in' ? 'payments.view' : 'suppliers.money')), pickups: can(c, 'buying.view') ? brought.pickups : [], brought: can(c, 'payments.view') ? brought.returns : [], packed };
 }
 
 /** For each counted item: how many sizes are at or under its low level, empty, or below zero. */

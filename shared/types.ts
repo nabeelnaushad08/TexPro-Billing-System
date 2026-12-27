@@ -15,6 +15,8 @@ export interface PriceRow { rg: string; cg: string; price: number | null; list: 
 export interface Product {
   id: string; name: string; category: string; supplier_id: string | null; unit_key: string; layout: Layout;
   discountable: number; buy_discount_bp: number; track_stock: number; low_pcs: number; sort: number; active: number; prices: PriceRow[];
+  /** The version of its picture, or null when it has none. Pictures are for the screens only, never for paper. */
+  picture: string | null;
 }
 export interface Sheet { id: string; product_id: string; title: string; layout: Layout; unit_label: string; unit_pcs: number; cells: Cell[]; invoice_id?: string | null; invoice_number?: string | null }
 export type DiscountShow = 'full' | 'amount' | 'hidden';
@@ -69,4 +71,4 @@ export interface Payment {
   cheque_no: string | null; bank: string | null; cheque_date: string | null; cheque_status: ChequeStatus | null; status_date: string | null; notes: string; void: number; goods?: 'items' | 'none' | null;
 }
 export type ChequeStatus = 'in_hand' | 'deposited' | 'cleared' | 'bounced';
-export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'campaign'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. */ need: Perm[]; /** Set when it is for one person only. */ user?: string }
+export interface Alert { kind: 'cheque' | 'check' | 'bill' | 'delivery' | 'overdue' | 'stock' | 'cheque_out' | 'backup' | 'campaign'; level: 'now' | 'soon'; text: string; detail: string; link: string; amount?: number; /** Only people with one of these see it. An empty list means only the owner. */ need: Perm[]; /** Set when it is for one person only. */ user?: string }

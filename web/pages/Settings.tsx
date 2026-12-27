@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { today } from '../../shared/calc';
 import type { Company, CompanyPart, Paper } from '../../shared/types';
 import { get, newId, passwordKey, post, put } from '../api';
+import { BackupPanel } from './Backup';
 import { People } from './People';
 import { billDoc } from '../docs';
 import { print } from '../print';
@@ -80,6 +81,6 @@ function MeTab() {
 function DataTab() {
   const { owner } = useStore(), [find, setFind] = useState(''), [q, setQ] = useState(''), [more, setMore] = useState<any[]>([]), l = useLoad<any[]>('activity?q=' + encodeURIComponent(q)), rows = [...(l.data ?? []), ...more];
   useEffect(() => { const t = setTimeout(() => { setMore([]); setQ(find.trim()); }, 300); return () => clearTimeout(t); }, [find]);
-  return <>{owner && <section className="panel stack"><h2>Backup</h2><p>Save a copy of every customer, order, bill, payment and price to this computer. It holds private business details, so keep it somewhere safe.</p><div><Do className="btn main-btn" done="Backup saved in your Downloads" act={async () => save(new Blob([JSON.stringify(await get('backup'))], { type: 'application/json' }), `TexPro backup ${today()}.json`)}>Save a backup</Do></div></section>}
+  return <>{owner && <BackupPanel />}
     <section className="panel flush"><h2>What was done</h2><div style={{ padding: '12px 18px', maxWidth: 340 }}><Text v={find} set={setFind} placeholder="Find a name, number or word" aria-label="Find in history" maxLength={60} /></div><Loading of={l}>{() => <div className="scroll"><table className="table"><tbody>{rows.map((a) => <tr key={a.id}><td className="nowrap muted">{new Date(a.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}</td><td>{a.user_name}</td><td className="strong">{a.action}</td><td>{a.detail}</td></tr>)}</tbody></table>{rows.length > 0 && rows.length % 200 === 0 && <p style={{ padding: 14 }}><Do act={async () => { const x = await get<any[]>(`activity?q=${encodeURIComponent(q)}&before=${rows[rows.length - 1].id}`); setMore([...more, ...x]); }}>Show older</Do></p>}</div>}</Loading></section></>;
 }

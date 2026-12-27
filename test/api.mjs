@@ -11,7 +11,8 @@ const client = () => {
   };
   const ok = async (...a) => { const r = await go(...a); assert.equal(r.status, 200, `${a[0]} ${a[1]}: ${JSON.stringify(r.data)}`); return r.data; };
   const no = async (status, ...a) => { const r = await go(...a); assert.equal(r.status, status, `${a[0]} ${a[1]} gave ${r.status}: ${JSON.stringify(r.data)}`); return r.data.error; };
-  return { go, ok, no };
+  const raw = (path) => fetch(base + '/api/' + path, { headers: { cookie } });
+  return { go, ok, no, raw };
 };
 let n = 0; const step = (t) => console.log(`ok ${++n} ${t}`);
 const a = client(), day = (d) => new Date(Date.now() + 5.5 * 36e5 + d * 864e5).toISOString().slice(0, 10), T = day(0);
@@ -26,7 +27,7 @@ const s = client();
 const sid = uid(); await a.ok('PUT', `users/${sid}`, { username: 'staff', name: 'Staff', role: 'manager', changes: { 'bills.cancel': 0 }, key: K2 });
 await s.no(401, 'POST', 'login', { username: 'staff', key: K });
 await s.ok('POST', 'login', { username: 'STAFF', key: K2 });
-await s.no(403, 'GET', 'users'); await s.no(403, 'PUT', 'settings', { prefs: {} }); await s.no(403, 'GET', 'backup');
+await s.no(403, 'GET', 'users'); await s.no(403, 'PUT', 'settings', { prefs: {} }); await s.no(403, 'GET', 'backups');
 step('sign-in, roles and set-up code');
 
 const b = await a.ok('GET', 'bootstrap'), P = Object.fromEntries(b.products.map((p) => [p.id, p]));
@@ -131,11 +132,9 @@ assert.equal(r.totals.total, 1728000 + 379200);
 assert.equal(r.byProduct.reduce((x, y) => x + y.cents, 0), r.totals.total);
 assert(!JSON.stringify(r).includes('profit'));
 assert.equal(r.shortages[0].pcs, 6);
-for (const g of ['dashboard', 'invoices', 'payments', 'expenses', 'customers/balances', 'suppliers/balances', 'orders?kind=customer', 'orders/waiting', 'activity', 'backup', 'push', 'search?q=te%25', 'search?q=INV']) await a.ok('GET', g);
-const back = await a.ok('GET', 'backup');
-assert(!back.tables.users && !JSON.stringify(back.tables.settings).includes('jwk'));
+for (const g of ['dashboard', 'invoices', 'payments', 'expenses', 'customers/balances', 'suppliers/balances', 'orders?kind=customer', 'orders/waiting', 'activity', 'backups', 'drive', 'push', 'search?q=te%25', 'search?q=INV']) await a.ok('GET', g);
 await a.no(400, 'POST', 'push', { endpoint: 'https://evil.example/x' });
-step('reports add up; backup leaves out passwords and keys');
+step('reports add up');
 
 let people = 0; const join = async (role, changes = {}) => { const c = client(), u = uid(), username = role + ++people; await a.ok('PUT', `users/${u}`, { username, name: role, role, changes, key: K2 }); await c.ok('POST', 'login', { username, key: K2 }); return Object.assign(c, { uid: u, username }); };
 {
@@ -160,7 +159,7 @@ q = await taker.ok('PUT', `orders/${id2}`, { ...q, notes: 'call first' }); asser
 q = await taker.ok('PUT', `orders/${id2}`, { ...q, sheets: [{ ...q.sheets[0], cells: [{ r: 'white', c: '32', o: 36, s: 36 }] }] }); assert.equal(q.status, 'open'); assert.equal(q.sheets[0].cells[0].s, null);
 step('taking an order and checking it stay separate jobs on the server');
 
-const shut = { taker: ['invoices', 'payments', 'reports?from=' + T + '&to=' + T, 'customers/balances', 'users', 'backup', 'activity', 'suppliers/' + sup, 'orders?kind=supplier', 'expenses'], stores: ['invoices', `customers/${cust}`, 'payments', 'suppliers/balances', `customers/${cust}/prices`, `activity?ref=${iid}`], del: ['orders?kind=customer', `orders/${id2}`, 'invoices', 'stock', `customers/${cust}`, 'payments', 'reports?from=' + T + '&to=' + T], acc: ['reports/profit?from=' + T + '&to=' + T, 'users', 'backup', 'activity', `activity?ref=${id2}`] };
+const shut = { taker: ['invoices', 'payments', 'reports?from=' + T + '&to=' + T, 'customers/balances', 'users', 'backups', 'drive', 'activity', 'suppliers/' + sup, 'orders?kind=supplier', 'expenses'], stores: ['invoices', `customers/${cust}`, 'payments', 'suppliers/balances', `customers/${cust}/prices`, `activity?ref=${iid}`], del: ['orders?kind=customer', `orders/${id2}`, 'invoices', 'stock', `customers/${cust}`, 'payments', 'reports?from=' + T + '&to=' + T], acc: ['reports/profit?from=' + T + '&to=' + T, 'users', 'backups', 'drive', 'activity', `activity?ref=${id2}`] };
 for (const [who, c] of Object.entries({ taker, stores, del, acc })) { for (const x of shut[who]) await c.no(403, 'GET', x); for (const x of ['bootstrap', 'alerts', 'dashboard', 'search?q=sh']) await c.ok('GET', x); }
 for (const c of [taker, stores, del]) { await c.no(403, 'PUT', `invoices/${uid()}`, bill); await c.no(403, 'PUT', `payments/${uid()}`, pay({ method: 'cash', amount_cents: 1 })); await c.no(403, 'PUT', 'settings', {}); await c.no(403, 'PUT', `users/${uid()}`, { role: 'owner' }); await c.no(403, 'PUT', 'products/senorita', P.senorita); }
 const db = await del.ok('GET', 'bootstrap'); assert.deepEqual([db.customers, db.suppliers, db.products], [[], [], []]); assert.deepEqual(await del.ok('GET', 'search?q=sh'), []); assert.deepEqual(await del.ok('GET', 'alerts'), []);
@@ -323,6 +322,25 @@ step('costs can be filled in and corrected; returns, months and cancelled bills 
   const mine = (await s.ok('GET', 'dashboard')).done.today.map((x) => x.label); assert(mine.includes('Bills changed') && mine.includes('Cheques banked'), mine.join());
   assert((await a.ok('GET', 'dashboard')).news.some((x) => x.did === 'marked a cheque as returned'));
   step('phone numbers, print copies, cheque register, what-changed history and dashboards');
+}
+
+{ // product pictures
+  const jpg = (n, fill) => { const x = Buffer.alloc(n, fill); x[0] = 0xff; x[1] = 0xd8; x[2] = 0xff; x[n - 2] = 0xff; x[n - 1] = 0xd9; return x; };
+  const pics = { small: jpg(9000, 1).toString('base64'), large: jpg(90000, 2).toString('base64') }, now = async (who = s) => (await who.ok('GET', 'bootstrap')).products.find((p) => p.id === 'senorita').picture;
+  await s.no(403, 'PUT', 'products/senorita/picture', pics); await s.no(403, 'POST', 'products/senorita/picture/remove'); await a.no(404, 'PUT', 'products/nothing/picture', pics);
+  for (const bad of [{ small: pics.small }, { ...pics, large: Buffer.from('<svg onload=alert(1)>'.repeat(20)).toString('base64') }, { ...pics, small: '%%%' }]) await a.no(400, 'PUT', 'products/senorita/picture', bad);
+  await a.no(413, 'PUT', 'products/senorita/picture', { ...pics, small: jpg(50000, 1).toString('base64') }); await a.no(413, 'PUT', 'products/senorita/picture', { ...pics, large: jpg(500000, 1).toString('base64') });
+  assert.equal(await now(), null);
+  const v1 = (await a.ok('PUT', 'products/senorita/picture', pics)).picture; assert.equal(await now(), v1);
+  let r = await s.raw(`pictures/senorita/small/${v1}`); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/jpeg'); assert.match(r.headers.get('cache-control'), /private.*immutable/); assert(Buffer.from(await r.arrayBuffer()).equals(jpg(9000, 1)));
+  r = await s.raw(`pictures/senorita/large/${v1}`); assert(Buffer.from(await r.arrayBuffer()).equals(jpg(90000, 2)));
+  await a.ok('PUT', 'products/senorita', { ...P.senorita, picture: null }); assert.equal(await now(), v1); // saving the product leaves the picture alone
+  const v2 = (await a.ok('PUT', 'products/senorita/picture', { ...pics, small: jpg(8000, 3).toString('base64') })).picture; assert.notEqual(v2, v1);
+  r = await s.raw(`pictures/senorita/small/${v1}`); assert.equal(r.headers.get('cache-control'), 'no-store'); assert.equal((await r.arrayBuffer()).byteLength, 8000); // an old address shows the new picture and is not kept
+  assert.equal((await client().raw(`pictures/senorita/small/${v2}`)).status, 401);
+  const did = uid(), d = client(); await a.ok('PUT', `users/${did}`, { username: 'driver9', name: 'Driver', role: 'delivery', changes: {}, key: K2 }); await d.ok('POST', 'login', { username: 'driver9', key: K2 }); assert.equal((await d.raw(`pictures/senorita/small/${v2}`)).status, 403);
+  await a.ok('POST', 'products/senorita/picture/remove'); assert.equal(await now(), null); r = await s.raw(`pictures/senorita/small/${v2}`); assert.equal(r.status, 404); assert.equal(r.headers.get('cache-control'), 'no-store');
+  step('product pictures: who may add and see them, what is refused, and new versions');
 }
 
 await s.ok('POST', 'password', { old: K2, key: K }); await s.no(403, 'POST', 'password', { old: K2, key: K });

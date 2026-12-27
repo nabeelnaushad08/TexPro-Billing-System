@@ -3,6 +3,7 @@ import { formatMoney } from '../../shared/calc';
 import type { Col, Group, Layout, Product, Row } from '../../shared/types';
 import { newId, put } from '../api';
 import { blankSheetDoc } from '../docs';
+import { Pic, PicChoose, PictureEdit, sendPicture, type Shrunk } from '../Picture';
 import { Share } from '../Share';
 import { SheetGrid, SheetSummary } from '../SheetGrid';
 import { A, nav, unsaved, useStore, useUnsaved } from '../store';
@@ -14,9 +15,9 @@ export function PriceGrid({ layout: l, get, set, hint }: { layout: Layout; get: 
 }
 
 export function ProductList() {
-  const { boot, can } = useStore(), cats = [...new Set(boot.products.map((p) => p.category))];
+  const { boot, can } = useStore(), cats = [...new Set(boot.products.map((p) => p.category))], pics = can('products.edit') || boot.products.some((p) => p.picture);
   return <><div className="head"><h1 className="grow">Products and prices</h1>{can('products.edit') && <A className="btn main-btn" to="/products/new"><Icon n="plus" />New sheet</A>}</div>
-    {cats.map((k) => <section key={k} className="panel flush scroll"><h2>{k || 'Other'}</h2><table className="table cards"><tbody>{boot.products.filter((p) => p.category === k).map((p) => { const all = p.layout.rowGroups.length * p.layout.colGroups.length, n = p.prices.filter((x) => x.price !== null).length, noCost = all - p.prices.filter((x) => x.cost !== null).length, v = p.prices.flatMap((x) => (x.price === null ? [] : [x.price])); return <tr key={p.id} className={'go' + (p.active ? '' : ' off')} onClick={() => nav('/products/' + p.id)}><td className="strong"><A to={'/products/' + p.id} onClick={(e) => e.stopPropagation()}>{p.name}</A></td><td className="muted">{p.layout.rows.length} rows, {p.layout.cols.length} {p.layout.cols.length === 1 ? 'column' : 'columns'}</td><td>{n ? `Rs ${formatMoney(Math.min(...v))}${Math.max(...v) !== Math.min(...v) ? ` to ${formatMoney(Math.max(...v))}` : ''}` : ''}</td><td>{n < all && <Badge c="amber">{n ? `${all - n} ${all - n === 1 ? 'price' : 'prices'} missing` : 'No prices yet'}</Badge>}{can('costs.view') && noCost > 0 && <> <Badge c="amber">{noCost < all ? `${noCost} ${noCost === 1 ? 'cost' : 'costs'} missing` : 'No costs yet'}</Badge></>}</td></tr>; })}</tbody></table></section>)}</>;
+    {cats.map((k) => <section key={k} className="panel flush scroll"><h2>{k || 'Other'}</h2><table className="table cards"><tbody>{boot.products.filter((p) => p.category === k).map((p) => { const all = p.layout.rowGroups.length * p.layout.colGroups.length, n = p.prices.filter((x) => x.price !== null).length, noCost = all - p.prices.filter((x) => x.cost !== null).length, v = p.prices.flatMap((x) => (x.price === null ? [] : [x.price])); return <tr key={p.id} className={'go' + (p.active ? '' : ' off')} onClick={() => nav('/products/' + p.id)}><td className="strong"><span className="named">{pics && <RowPic p={p} />}<A to={'/products/' + p.id} onClick={(e) => e.stopPropagation()}>{p.name}</A></span></td><td className="muted">{p.layout.rows.length} rows, {p.layout.cols.length} {p.layout.cols.length === 1 ? 'column' : 'columns'}</td><td>{n ? `Rs ${formatMoney(Math.min(...v))}${Math.max(...v) !== Math.min(...v) ? ` to ${formatMoney(Math.max(...v))}` : ''}` : ''}</td><td>{n < all && <Badge c="amber">{n ? `${all - n} ${all - n === 1 ? 'price' : 'prices'} missing` : 'No prices yet'}</Badge>}{can('costs.view') && noCost > 0 && <> <Badge c="amber">{noCost < all ? `${noCost} ${noCost === 1 ? 'cost' : 'costs'} missing` : 'No costs yet'}</Badge></>}</td></tr>; })}</tbody></table></section>)}</>;
 }
 
 const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24) || 'x';
@@ -45,9 +46,15 @@ function Lines<T extends Row | Col>({ what, list, groups, set, example }: { what
   </section>;
 }
 
+/** On the list: the picture, or a quick way to add one without opening the product. */
+function RowPic({ p }: { p: Product }) {
+  const { reload, can, toast } = useStore();
+  return p.picture || !can('products.edit') ? <Pic p={p} side={44} /> : <PicChoose className="addpic" label={`Add a picture of ${p.name}`} got={async (s) => { await sendPicture(p.id, s); await reload(); toast('Picture saved'); }}><Icon n="camera" /></PicChoose>;
+}
+
 export function ProductPage({ id, copy }: { id: string; copy: string | null }) {
   const { boot, reload, can, toast } = useStore(), isNew = id === 'new', from = boot.products.find((p) => p.id === (copy ?? id));
-  const [p, setP] = useState<Product>(() => (from ? (copy ? { ...from, id: newId(), name: '', active: 1, track_stock: 0, sort: boot.products.length + 1 } : from) : { id: newId(), name: '', category: boot.prefs.categories[0] ?? '', supplier_id: null, unit_key: boot.units[0].key, layout: START, discountable: 1, buy_discount_bp: 0, track_stock: 0, low_pcs: 0, sort: boot.products.length + 1, active: 1, prices: [] }));
+  const [p, setP] = useState<Product>(() => (from ? (copy ? { ...from, id: newId(), name: '', picture: null, active: 1, track_stock: 0, sort: boot.products.length + 1 } : from) : { id: newId(), name: '', category: boot.prefs.categories[0] ?? '', supplier_id: null, unit_key: boot.units[0].key, layout: START, discountable: 1, buy_discount_bp: 0, track_stock: 0, low_pcs: 0, sort: boot.products.length + 1, active: 1, picture: null, prices: [] })), [waiting, setWaiting] = useState<Shrunk | null>(null);
   const [dirty, setDirty] = useState(false), [tab, setTab] = useState<'prices' | 'cost' | 'sheet'>(isNew ? 'sheet' : 'prices'), [each, setEach] = useState(false);
   useUnsaved(dirty);
   if (!isNew && !from) return <div className="empty">Product not found</div>;
@@ -58,7 +65,7 @@ export function ProductPage({ id, copy }: { id: string; copy: string | null }) {
   return <>
     <div className="head"><h1 className="grow">{isNew ? 'New sheet' : p.name}</h1>{!isNew && <A className="btn" to={'/products/new?copy=' + p.id}>Copy to a new sheet</A>}</div>
     {isNew && !dirty && !copy && <div className="panel"><h2>Start from</h2><div className="chips"><button className={'chip' + (p.layout === START ? ' on' : '')} onClick={() => setP({ ...p, layout: START })}>Colours and sizes</button><button className={'chip' + (p.layout === LIST ? ' on' : '')} onClick={() => setP({ ...p, layout: LIST })}>Simple list of items</button>{boot.products.filter((x) => x.active).map((x) => <button key={x.id} className="chip" onClick={() => nav('/products/new?copy=' + x.id)}>Copy of {x.name}</button>)}</div></div>}
-    <div className="panel"><div className="cols"><F label="Product name"><Text v={p.name} set={(name) => up({ name })} /></F><F label="Category"><input className="in" list="pcat" value={p.category} onChange={(e) => up({ category: e.target.value })} /><datalist id="pcat">{[...new Set([...boot.prefs.categories, ...boot.products.map((x) => x.category)])].map((c) => <option key={c} value={c} />)}</datalist></F>
+    <div className="panel"><PictureEdit p={{ ...p, picture: from?.picture ?? null }} isNew={isNew} waiting={waiting} setWaiting={(s) => { setWaiting(s); setDirty(true); }} /><div className="cols"><F label="Product name"><Text v={p.name} set={(name) => up({ name })} /></F><F label="Category"><input className="in" list="pcat" value={p.category} onChange={(e) => up({ category: e.target.value })} /><datalist id="pcat">{[...new Set([...boot.prefs.categories, ...boot.products.map((x) => x.category)])].map((c) => <option key={c} value={c} />)}</datalist></F>
       <F label="Bought from"><select className="in" value={p.supplier_id ?? ''} onChange={(e) => up({ supplier_id: e.target.value || null })}><option value="">Not set</option>{boot.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></F><F label="Usually counted in"><select className="in" value={p.unit_key} onChange={(e) => up({ unit_key: e.target.value })}>{boot.units.map((u) => <option key={u.key} value={u.key}>{u.label}</option>)}</select></F>
       <F label={`Low stock level (${unit.label})`} hint="Reminds you when a size drops to this"><QtyIn unit={unit.pcs} v={p.low_pcs === 0 ? null : p.low_pcs} set={(v) => up({ low_pcs: v ?? 0 })} /></F></div>
       <div className="row" style={{ marginTop: 12, gap: 22 }}><Check on={!!p.discountable} set={(v) => up({ discountable: v ? 1 : 0 })}>Customer discounts apply to this</Check><Check on={!!p.active} set={(v) => up({ active: v ? 1 : 0 })}>In use</Check></div></div>
@@ -69,6 +76,6 @@ export function ProductPage({ id, copy }: { id: string; copy: string | null }) {
     {tab === 'sheet' && <><div className="cols" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))' }}><Lines what="Rows" example="Pink, Navy H/L, Navy S/L" list={p.layout.rows} groups={p.layout.rowGroups} set={(rows, rowGroups) => up({ layout: { ...p.layout, rows, rowGroups } })} /><Lines what="Columns" example="44, 46" list={p.layout.cols} groups={p.layout.colGroups} set={(cols, colGroups) => up({ layout: { ...p.layout, cols, colGroups } })} /></div>
       <section className="panel"><h2>How the sheet looks</h2><SheetGrid title={p.name || 'Product'} layout={p.layout} cells={[]} unit={unit.pcs} mode="view" /><SheetSummary title={p.name || 'Product'} layout={p.layout} cells={[]} unit={unit.pcs} unitLabel={unit.label} rate={val('price')} /></section></>}
     {!isNew && !dirty && <section className="panel"><h2>Empty sheet for writing by hand</h2>{each ? <Share kind="sheet" doc={() => blankSheetDoc(p, unit.label)} message={`${p.name} order sheet`} /> : <button className="btn" onClick={() => setEach(true)}>Print or send an empty sheet</button>}</section>}
-    {(dirty || isNew) && <div className="bar"><span className="grow muted">Old orders and bills keep the prices and costs they were made with.</span><Do className="btn main-btn" act={async () => { if (isBad(p.low_pcs, p.buy_discount_bp, ...p.prices.flatMap((x) => [x.price, x.list]))) throw new Error('Correct the box marked red'); await put('products/' + p.id, p); unsaved.on = false; setDirty(false); await reload(); toast('Product saved'); if (isNew) nav('/products/' + p.id, true); }}>Save product</Do></div>}
+    {(dirty || isNew) && <div className="bar"><span className="grow muted">Old orders and bills keep the prices and costs they were made with.</span><Do className="btn main-btn" act={async () => { if (isBad(p.low_pcs, p.buy_discount_bp, ...p.prices.flatMap((x) => [x.price, x.list]))) throw new Error('Correct the box marked red'); await put('products/' + p.id, p); if (waiting) { await sendPicture(p.id, waiting); setWaiting(null); } unsaved.on = false; setDirty(false); await reload(); toast('Product saved'); if (isNew) nav('/products/' + p.id, true); }}>Save product</Do></div>}
   </>;
 }
