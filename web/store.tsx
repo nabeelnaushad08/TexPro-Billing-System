@@ -4,7 +4,7 @@ import type { Perm } from '../shared/access';
 import { get } from './api';
 
 export interface Boot {
-  user: User; company: Company; units: Unit[]; prefs: Prefs; billTypes: BillType[]; counters: { key: string; prefix: string; next: number }[];
+  user: User; company: Company; units: Unit[]; prefs: Prefs; maps?: { key: string }; billTypes: BillType[]; counters: { key: string; prefix: string; next: number }[];
   products: Product[]; customers: Customer[]; suppliers: Supplier[];
 }
 interface Store { boot: Boot; reload: () => Promise<void>; toast: (text: string, bad?: boolean) => void; owner: boolean; /** Has at least one of these permissions. The server checks again; this only decides what to show. */ can: (...any: Perm[]) => boolean }

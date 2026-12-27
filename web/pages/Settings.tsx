@@ -9,13 +9,13 @@ import { Preview } from '../Share';
 import { Loading, useLoad, useRoute, useStore } from '../store';
 import { blankCustomer, Check, Do, F, isBad, save, Tabs, Text, WholeIn } from '../ui';
 
-type Tab = 'company' | 'bills' | 'print' | 'reminders' | 'users' | 'me' | 'data';
+type Tab = 'company' | 'bills' | 'print' | 'maps' | 'reminders' | 'users' | 'me' | 'data';
 export function Settings() {
   const { owner, can } = useStore(), edit = can('settings.edit'), { q } = useRoute(), [tab, setTab] = useState<Tab>((q.get('tab') as Tab) ?? (edit ? 'company' : 'me'));
-  const opts: [Tab, string][] = [['company', 'Company'], ['bills', 'Bills and numbers'], ['print', 'Printing'], ['reminders', 'Reminders'], ['users', 'People'], ['me', 'My password'], ['data', owner ? 'Backup and history' : 'History']];
-  const shown = opts.filter(([k]) => (k === 'company' || k === 'bills' ? edit : k === 'users' ? owner : k === 'data' ? can('activity.view') : true));
+  const opts: [Tab, string][] = [['company', 'Company'], ['bills', 'Bills and numbers'], ['print', 'Printing'], ['maps', 'Maps'], ['reminders', 'Reminders'], ['users', 'People'], ['me', 'My password'], ['data', owner ? 'Backup and history' : 'History']];
+  const shown = opts.filter(([k]) => (k === 'company' || k === 'bills' || k === 'maps' ? edit : k === 'users' ? owner : k === 'data' ? can('activity.view') : true));
   return <><div className="head"><h1>Settings</h1></div><Tabs v={tab} set={setTab} opts={shown} />
-    {tab === 'company' && edit && <CompanyTab />}{tab === 'bills' && edit && <BillsTab />}{tab === 'print' && <PrintTab />}{tab === 'reminders' && <RemindTab />}{tab === 'users' && owner && <People />}{tab === 'me' && <MeTab />}{tab === 'data' && can('activity.view') && <DataTab />}</>;
+    {tab === 'company' && edit && <CompanyTab />}{tab === 'bills' && edit && <BillsTab />}{tab === 'print' && <PrintTab />}{tab === 'maps' && edit && <MapsTab />}{tab === 'reminders' && <RemindTab />}{tab === 'users' && owner && <People />}{tab === 'me' && <MeTab />}{tab === 'data' && can('activity.view') && <DataTab />}</>;
 }
 const sampleBill = (company: Company) => billDoc({ id: '', number: 'TEST', type_key: '', title: 'TEST PRINT', show_company: 1, customer_id: '', order_id: null, date: today(), due_date: null, discount_mode: 'percent', discount_value: 1000, discount_show: 'full', gross_cents: 0, discount_cents: 0, total_cents: 0, notes: '', void: 0, version: 1, lines: [{ sheet_id: null, product_id: null, row_group: null, col_group: null, description: 'Sample item White 30/32/34', unit_label: 'Doz', unit_pcs: 12, pcs: 66, rate_cents: 10000, discountable: 1 }] }, company, blankCustomer('Test customer'));
 
@@ -35,12 +35,18 @@ function CompanyTab() {
 }
 function BillsTab() {
   const { boot, reload } = useStore(), [t, setT] = useState(boot.billTypes), [n, setN] = useState(boot.counters), [u, setU] = useState(boot.units), upT = (k: string, c: object) => setT(t.map((x) => (x.key === k ? { ...x, ...c } : x)));
-  const names: Record<string, string> = { order: 'Customer orders', purchase: 'Buying orders', receipt: 'Receipts', voucher: 'Payments to suppliers' };
+  const names: Record<string, string> = { order: 'Customer orders', purchase: 'Buying orders', receipt: 'Receipts', voucher: 'Payments to suppliers', delivery: 'Deliveries' };
   return <><section className="panel"><h2>Kinds of bill</h2><p className="muted" style={{ marginBottom: 10 }}>The first one in use is the standard. To carry on from a paper book, set the next number.</p><div className="scroll"><table className="pg"><thead><tr><th>Name on the bill</th><th>Company details</th><th>Number starts with</th><th>Next number</th><th>In use</th></tr></thead><tbody>{t.map((x) => <tr key={x.key}><td><Text v={x.title} set={(title) => upT(x.key, { title })} aria-label="Bill name" /></td><td><Check on={!!x.show_company} set={(v) => upT(x.key, { show_company: v ? 1 : 0 })}>Print</Check></td><td><Text v={x.prefix} set={(prefix) => upT(x.key, { prefix })} aria-label="Prefix" maxLength={12} /></td><td><WholeIn v={x.next} set={(next) => upT(x.key, { next })} aria-label="Next number" /></td><td><Check on={!!x.active} set={(v) => upT(x.key, { active: v ? 1 : 0 })}>Yes</Check></td></tr>)}</tbody></table></div>
       <button className="btn" style={{ marginTop: 10 }} onClick={() => setT([...t, { key: 'b' + newId().slice(0, 8), title: '', show_company: 0, prefix: '', next: 1, sort: t.length, active: 1 }])}>+ Add a kind of bill</button></section>
     <section className="panel"><h2>Other numbers</h2><div className="scroll"><table className="pg"><thead><tr><th /><th>Starts with</th><th>Next number</th></tr></thead><tbody>{n.map((x) => <tr key={x.key}><th>{names[x.key]}</th><td><Text v={x.prefix} set={(prefix) => setN(n.map((y) => (y === x ? { ...x, prefix } : y)))} aria-label="Prefix" /></td><td><WholeIn v={x.next} set={(next) => setN(n.map((y) => (y === x ? { ...x, next: next as number } : y)))} aria-label="Next number" /></td></tr>)}</tbody></table></div></section>
     <section className="panel"><h2>Units</h2><div className="scroll"><table className="pg"><thead><tr><th>Name</th><th>Pieces in one</th><th /></tr></thead><tbody>{u.map((x) => <tr key={x.key}><td><Text v={x.label} set={(label) => setU(u.map((y) => (y === x ? { ...x, label } : y)))} aria-label="Unit name" maxLength={12} /></td><td><WholeIn v={x.pcs} set={(pcs) => setU(u.map((y) => (y === x ? { ...x, pcs: pcs as number } : y)))} aria-label="Pieces" /></td><td>{!['doz', 'nos'].includes(x.key) && <button className="x" aria-label="Remove unit" onClick={() => setU(u.filter((y) => y !== x))}>×</button>}</td></tr>)}</tbody></table></div><button className="btn" style={{ marginTop: 10 }} onClick={() => setU([...u, { key: 'u' + newId().slice(0, 8), label: '', pcs: 1 }])}>+ Add a unit</button></section>
     <div className="row end"><Do className="btn main-btn" done="Bills and numbers saved" act={async () => { if (isBad(...t.map((x) => x.next), ...n.map((x) => x.next), ...u.map((x) => x.pcs))) throw new Error('Correct the box marked red'); await put('settings', { billTypes: t, counters: n, units: u }); await reload(); }}>Save bills and numbers</Do></div></>;
+}
+function MapsTab() {
+  const { boot, reload } = useStore(), [key, setKey] = useState(boot.maps?.key ?? '');
+  return <div className="panel stack"><p>Maps, exact places and directions already work without a key. A key from your Google account shows Google's own map inside the delivery page.</p>
+    <F label="Google Maps key" hint="Limit it to this website and to the Maps Embed API in Google, because everyone who signs in can read it"><Text v={key} set={setKey} placeholder="AIza..." autoComplete="off" /></F>
+    <div className="row end"><Do className="btn main-btn" done="Maps saved" act={async () => { await put('settings', { maps: { key: key.trim() } }); await reload(); }}>Save maps</Do></div></div>;
 }
 function PrintTab() {
   const { boot, reload, can, toast } = useStore(), owner = can('settings.edit'), [p, setP] = useState<Paper>(boot.prefs.billPaper), [on, setOn] = useState(!!boot.prefs.copiesOn), [n, setN] = useState(boot.prefs.copies ?? 2);

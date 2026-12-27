@@ -8,6 +8,12 @@ import * as mon from './money';
 import * as stk from './stock';
 import * as profit from './profit';
 import * as push from './push';
+import * as camp from './campaigns';
+import { tick } from './sending';
+import { publicPage } from './page';
+import { hook } from './whatsapp';
+import { type WaBox, unlock } from './vault';
+import * as del from './deliveries';
 import { dashboard } from './dashboard';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
@@ -38,6 +44,18 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', 'stock/open', 'stock.view', stk.openStock],
   ['GET', `stock/${ID}/history`, 'stock.view', stk.stockHistory],
   ['POST', `stock/${ID}/count`, 'stock.count', stk.countStock],
+  ['GET', `orders/${ID}/deliveries`, ['orders.view', 'buying.view', 'deliveries.assign'], del.orderDeliveries],
+  ['GET', 'deliveries', ['deliveries.do', 'deliveries.assign'], del.listDeliveries],
+  ['GET', 'delivery-people', 'deliveries.assign', del.deliveryPeople],
+  ['GET', `deliveries/${ID}`, ['deliveries.do', 'deliveries.assign'], del.getDelivery],
+  ['PUT', `deliveries/${ID}`, 'deliveries.assign', del.saveDelivery],
+  ['POST', `deliveries/${ID}/step`, ['deliveries.do', 'deliveries.assign'], del.stepDelivery],
+  ['POST', `deliveries/${ID}/keep-spot`, 'deliveries.assign', del.keepSpot],
+  ['POST', `deliveries/${ID}/items`, ['deliveries.do', 'deliveries.assign'], del.addItem],
+  ['POST', `deliveries/${ID}/items/${ID}/remove`, ['deliveries.do', 'deliveries.assign'], del.removeItem],
+  ['GET', 'delivery-items/waiting', 'payments.edit', del.waitingItems],
+  ['POST', `delivery-items/${ID}/receive`, ['deliveries.assign', 'payments.edit'], del.receiveItem],
+  ['POST', 'place', ['customers.edit', 'suppliers.edit', 'deliveries.assign'], del.resolvePlace],
   ['GET', 'invoices', 'bills.view', inv.listInvoices],
   ['GET', `invoices/${ID}`, 'bills.view', inv.getInvoice],
   ['PUT', `invoices/${ID}`, 'bills.edit', inv.saveInvoice],
@@ -54,6 +72,23 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['GET', 'expenses', 'expenses.edit', mon.listExpenses],
   ['PUT', `expenses/${ID}`, 'expenses.edit', mon.saveExpense],
   ['POST', `expenses/${ID}/void`, 'payments.remove', (c) => mon.voidRow(c, 'expenses')],
+  ['GET', 'campaigns', 'campaigns.send', camp.overview],
+  ['POST', 'campaigns/audience', 'campaigns.send', camp.who],
+  ['GET', `campaigns/${ID}`, 'campaigns.send', camp.detail],
+  ['PUT', `campaigns/${ID}`, 'campaigns.send', camp.saveCampaign],
+  ['POST', `campaigns/${ID}/stop`, 'campaigns.send', camp.stopCampaign],
+  ['POST', `campaigns/${ID}/hand`, 'campaigns.send', camp.byHand],
+  ['POST', `campaigns/${ID}/test`, 'campaigns.send', camp.testMail],
+  ['POST', `campaign-sends/${ID}`, 'campaigns.send', camp.handSent],
+  ['POST', 'campaign-media', 'campaigns.send', camp.addMedia],
+  ['GET', `contact-lists/${ID}`, 'campaigns.send', camp.getList],
+  ['PUT', `contact-lists/${ID}`, 'campaigns.send', camp.saveList],
+  ['POST', `contact-lists/${ID}/delete`, 'campaigns.send', camp.deleteList],
+  ['POST', `contacts/${ID}/delete`, 'campaigns.send', camp.deleteContact],
+  ['POST', 'opt-outs', 'campaigns.send', camp.optOut],
+  ['PUT', 'connections/mail', 'owner', camp.connectMail],
+  ['PUT', 'connections/whatsapp', 'owner', camp.connectWhatsapp],
+  ['POST', `connections/${ID}/off`, 'owner', camp.disconnect],
   ['GET', 'alerts', 'any', (c) => mon.alerts(c.env, c.user)],
   ['GET', 'dashboard', 'any', dashboard],
   ['GET', 'reports', 'reports.view', mon.report],
@@ -103,6 +138,13 @@ async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
+    try {
+      if (/^\/[cm]\//.test(url.pathname)) return await publicPage(env, request, url);
+      if (url.pathname === '/hook/whatsapp') return await hook(env, request, url, () => unlock<WaBox>(env, '_wa'));
+    } catch (e) {
+      console.error('Request failed', url.pathname.slice(0, 3), e);
+      return new Response('Something went wrong. Please try again.', { status: 500 });
+    }
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     let res: Response;
     try {
@@ -121,5 +163,6 @@ export default {
     // 8:00 brings the day's work. 14:00 only reminds people whose urgent work is still waiting.
     if (event.cron === '30 2 * * *') ctx.waitUntil(push.remind(env, false));
     if (event.cron === '30 8 * * *') ctx.waitUntil(push.remind(env, true));
+    if (event.cron === '* * * * *') ctx.waitUntil(tick(env));
   },
 } satisfies ExportedHandler<AppEnv>;

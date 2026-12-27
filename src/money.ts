@@ -3,6 +3,7 @@ import { type AppEnv, type Ctx, HttpError, all, audit, bump, can, date, id, int,
 import { addDays, daysBetween, formatMoney, niceDate, today } from '../shared/calc';
 import { customerLedgers, supplierLedgers } from './ledger';
 import { lowStock, returnedGoods, undoMoves } from './stock';
+import { deliveryAlerts } from './deliveries';
 import type { Alert, User } from '../shared/types';
 
 /** ?method=cheque gives every cheque ever, so an old one never drops off the list. */
@@ -85,22 +86,26 @@ const when = (d: string, now: string) => {
 
 /** The reminders this person may see. */
 export const alerts = async (env: AppEnv, user: User) => forUser(await allAlerts(env), user);
-export const forUser = (list: Alert[], user: User) => list.filter((a) => can({ user }, ...a.need));
+export const forUser = (list: Alert[], user: User) => list.filter((a) => can({ user }, ...a.need) && (!a.user || a.user === user.id));
 
 /** Every reminder there is, each saying who it is for. */
 export async function allAlerts(env: AppEnv): Promise<Alert[]> {
   const now = today();
   const prefs = JSON.parse((await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'prefs'`))?.value ?? '{}');
   const ahead = addDays(now, prefs.chequeDays ?? 3);
-  const [cheques, orders, names, ledgers, low] = await Promise.all([
+  const [cheques, orders, names, ledgers, low, hand, stuck] = await Promise.all([
     all(env, `SELECT p.id, p.direction, p.cheque_no, p.bank, p.cheque_date, p.amount_cents, coalesce(c.name, s.name) name FROM payments p
       LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN suppliers s ON s.id = p.supplier_id
       WHERE p.method = 'cheque' AND p.void = 0 AND p.cheque_status = 'in_hand' AND p.cheque_date <= ? ORDER BY p.cheque_date`, ahead),
     all(env, `SELECT o.id, o.number, o.date, o.due_date, o.status, c.name FROM orders o JOIN customers c ON c.id = o.customer_id
-      WHERE o.kind = 'customer' AND o.status IN ('open','checked','billed') AND (o.due_date <= ? OR o.date <= ?) ORDER BY coalesce(o.due_date, o.date)`, addDays(now, 1), addDays(now, -2)),
+      WHERE o.kind = 'customer' AND o.status IN ('open','checked','billed') AND NOT (o.status = 'billed' AND EXISTS (SELECT 1 FROM deliveries d WHERE d.order_id = o.id AND d.status IN ('new','assigned','accepted','on_way','arrived','failed'))) AND (o.due_date <= ? OR o.date <= ?) ORDER BY coalesce(o.due_date, o.date)`, addDays(now, 1), addDays(now, -2)),
     all(env, 'SELECT id, name FROM customers'),
     customerLedgers(env),
     lowStock(env),
+    all(env, `SELECT c.id, c.name, c.prices, count(*) n FROM campaign_sends s JOIN campaign_runs r ON r.id = s.run_id JOIN campaigns c ON c.id = r.campaign_id WHERE s.status = 'hand' AND r.status = 'sending' GROUP BY c.id`),
+    all(env, `SELECT c.id, c.name, c.prices, r.problem FROM campaign_runs r JOIN campaigns c ON c.id = r.campaign_id WHERE r.status = 'sending' AND r.problem <> ''
+      UNION SELECT c.id, c.name, c.prices, c.problem FROM campaigns c WHERE c.problem <> '' AND c.status IN ('scheduled','done') AND c.send_at > ?
+      UNION SELECT c.id, c.name, c.prices, t.reason FROM campaigns c JOIN wa_templates t ON t.name = c.wa_template WHERE t.state = 'rejected' AND (c.status = 'scheduled' OR EXISTS (SELECT 1 FROM campaign_runs r WHERE r.campaign_id = c.id AND r.status = 'sending'))`, Date.now() - 7 * 864e5),
   ]);
   const out: Alert[] = cheques.map((q) => ({
     need: [q.direction === 'in' ? 'payments.view' : 'suppliers.money'], kind: q.direction === 'in' ? 'cheque' : 'cheque_out', level: q.cheque_date <= now ? 'now' : 'soon', amount: q.amount_cents, link: '/cheques',
@@ -124,6 +129,9 @@ export async function allAlerts(env: AppEnv): Promise<Alert[]> {
     if (p.low_pcs > 0 && p.low) out.push({ need: ['stock.view'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `${p.name} is running low`, detail: `${sizes(p.low)} at or under the low level${p.empty ? `, ${p.empty} of them finished` : ''}` });
     if (p.wrong) out.push({ need: ['stock.count'], kind: 'stock', level: 'soon', link: `/stock?p=${p.id}`, text: `Count ${p.name} again`, detail: `${sizes(p.wrong)} sold more than the system had` });
   }
+  out.push(...await deliveryAlerts(env));
+  for (const h of hand) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `Send ${h.n} WhatsApp ${h.n === 1 ? 'message' : 'messages'}`, detail: `${h.name} is ready to send from your phone` });
+  for (const h of stuck) out.unshift({ need: [h.prices === 'cost' ? 'costs.view' : 'campaigns.send'], kind: 'campaign', level: 'now', link: `/campaigns/${h.id}`, text: `${h.name} needs you`, detail: h.problem });
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'now' ? -1 : 1));
 }
 

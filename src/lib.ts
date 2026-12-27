@@ -2,7 +2,7 @@ import type { User } from '../shared/types';
 import { isDate } from '../shared/calc';
 import type { Perm } from '../shared/access';
 
-export type AppEnv = Env & { SETUP_CODE?: string };
+export type AppEnv = Env & { SETUP_CODE?: string; CAMPAIGN_KEY?: string; TEST_SMTP?: string; TEST_GRAPH?: string };
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -70,7 +70,7 @@ export async function save(env: AppEnv, statements: D1PreparedStatement[]) {
   } catch (e) {
     const m = String(e);
     if (m.includes('invoice_sheets.sheet_id')) throw new HttpError(409, 'This order sheet has already been billed');
-    if (/UNIQUE.*(invoices|orders|payments)\.number/.test(m)) throw new HttpError(409, 'That number is already used. Change the next number in Settings.');
+    if (/UNIQUE.*(invoices|orders|payments|deliveries)\.number/.test(m)) throw new HttpError(409, 'That number is already used. Change the next number in Settings.');
     if (m.includes('settings.value')) throw new HttpError(409, 'Someone else changed this at the same moment. Open it again to see the latest.');
     if (m.includes('UNIQUE')) throw new HttpError(409, 'This is already saved');
     if (m.includes('FOREIGN KEY')) throw new HttpError(400, 'Something this refers to no longer exists. Refresh and try again.');

@@ -5,6 +5,8 @@ import type { Perm } from '../shared/access';
 import { customerLedgers, supplierLedgers } from './ledger';
 import { companyOf, formatMoney, formatPercent, today } from '../shared/calc';
 import { withCost } from './profit';
+import { point } from './deliveries';
+import { round } from '../shared/place';
 
 export async function products(env: AppEnv): Promise<Product[]> {
   const [ps, prices] = await Promise.all([
@@ -21,7 +23,7 @@ const TERMS = { discount_bp: 0, discount_show: 'full', bill_type: null, credit_d
 
 export async function bootstrap(c: Ctx) {
   const [settings, billTypes, counters, prods, customers, suppliers] = await Promise.all([
-    all(c.env, `SELECT key, value FROM settings WHERE key IN ('company','units','prefs')`),
+    all(c.env, `SELECT key, value FROM settings WHERE key IN ('company','units','prefs','maps')`),
     all(c.env, 'SELECT * FROM bill_types ORDER BY sort, key'),
     all(c.env, 'SELECT * FROM counters'),
     can(c, 'orders.view', 'bills.view', 'stock.view', 'buying.view', 'prices.view') ? products(c.env) : [],
@@ -60,6 +62,11 @@ export async function saveSettings(c: Ctx) {
       copiesOn: !!b.prefs.copiesOn, copies: int(b.prefs.copies ?? 2, 'Copies', 2, 5),
       categories: arr(b.prefs.categories, 'Categories', 50).map((x) => str(x, 'Category', 60, true)),
     });
+  }
+  if (b.maps) {
+    const key = str(b.maps.key, 'Google Maps key', 100);
+    if (key && !/^AIza[\w-]{30,60}$/.test(key)) throw new HttpError(400, 'That is not a Google Maps key. It starts with AIza.');
+    put('maps', { key });
   }
   if (b.billTypes) {
     arr(b.billTypes, 'Bill types', 20).forEach((t, i) => list.push(stmt(c.env,
@@ -132,19 +139,30 @@ const party = (b: any) => [
   str(b.email, 'Email', 120), str(b.address, 'Address', 400), int(b.opening_cents, 'Opening balance', -1e12), str(b.notes, 'Notes', 2000), flag(b.active),
 ];
 const PARTY = ['name', 'contact', 'phone', 'whatsapp', 'email', 'address', 'opening_cents', 'notes', 'active'];
+/** The exact place and second phone. A page opened before these existed does not send them, and then they stay as they are. */
+function placeCols(b: any): { cols: string[]; vals: unknown[] } {
+  return 'lat' in b ? { cols: ['lat', 'lng', 'phone2'], vals: [...point(b), str(b.phone2, 'Second phone', 60)] } : { cols: [], vals: [] };
+}
 const upsert = (table: string, cols: string[]) =>
   `INSERT INTO ${table} (id, ${cols.join(', ')}) VALUES (?${',?'.repeat(cols.length)}) ON CONFLICT (id) DO UPDATE SET ${cols.map((x) => `${x} = excluded.${x}`).join(', ')}`;
 
 const PARTS = { name: ['Name'], contact: ['Contact person'], phone: ['Phone'], whatsapp: ['WhatsApp'], email: ['Email'], address: ['Address'], opening_cents: ['Already owed', formatMoney], notes: ['Notes'] } as Record<string, [string, ((v: any) => string)?]>;
+/** Adds the exact place and second phone, unless the page that saved did not send them. */
+function withPlace(old: any, now: any, parts: typeof PARTS): [any, any, typeof PARTS] {
+  if (!('lat' in now)) return [old, now, parts];
+  const spot = (x: any) => ({ ...x, spot: typeof x.lat === 'number' ? `${round(x.lat)}, ${round(x.lng)}` : '' });
+  return [spot(old), spot(now), { ...parts, phone2: ['Second phone'], spot: ['Place on the map'] }];
+}
 /** What to write in the history when someone's details are saved. */
 const partyAudit = (c: Ctx, what: string, old: any, now: any, ref: string, parts = PARTS) =>
-  audit(c, `${old ? 'Changed' : 'Added'} ${what}`, old ? [now.name, changes(old, now, parts)].filter(Boolean).join(': ').slice(0, 1000) : String(now.name), ref);
+  audit(c, `${old ? 'Changed' : 'Added'} ${what}`, old ? [now.name, changes(...withPlace(old, now, parts))].filter(Boolean).join(': ').slice(0, 1000) : String(now.name), ref);
 
 export async function saveCustomer(c: Ctx) {
   const b = { ...c.body } as Record<string, unknown>, cid = id(c.params[0]), old = await one(c.env, 'SELECT * FROM customers WHERE id = ?', cid);
   if (!can(c, 'customers.money')) for (const [k, none] of Object.entries({ ...TERMS, opening_cents: 0 })) b[k] = old ? old[k] : none;
+  const extra = placeCols(b);
   await save(c.env, [
-    stmt(c.env, upsert('customers', [...PARTY, 'town', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']), cid, ...party(b),
+    stmt(c.env, upsert('customers', [...PARTY, ...extra.cols, 'town', 'discount_bp', 'discount_show', 'bill_type', 'credit_days', 'credit_limit_cents']), cid, ...party(b), ...extra.vals,
       str(b.town, 'Town', 80), int(b.discount_bp, 'Discount', 0, 10000), oneOf(b.discount_show, ['full', 'amount', 'hidden'] as const, 'Discount display'),
       optId(b.bill_type, 'Bill type'), int(b.credit_days, 'Credit days', 0, 3650), int(b.credit_limit_cents, 'Credit limit')),
     partyAudit(c, 'customer', old, b, cid, { ...PARTS, town: ['Town'], discount_bp: ['Discount', (v) => formatPercent(v) + '%'], credit_days: ['Days to pay'], credit_limit_cents: ['Credit limit', formatMoney] }),
@@ -154,7 +172,8 @@ export async function saveCustomer(c: Ctx) {
 export async function saveSupplier(c: Ctx) {
   const sid = id(c.params[0]), b = { ...c.body } as Record<string, unknown>, old = await one(c.env, 'SELECT * FROM suppliers WHERE id = ?', sid);
   if (!can(c, 'suppliers.money')) b.opening_cents = old?.opening_cents ?? 0;
-  await save(c.env, [stmt(c.env, upsert('suppliers', PARTY), sid, ...party(b)), partyAudit(c, 'supplier', old, b, sid)]);
+  const extra = placeCols(b);
+  await save(c.env, [stmt(c.env, upsert('suppliers', [...PARTY, ...extra.cols]), sid, ...party(b), ...extra.vals), partyAudit(c, 'supplier', old, b, sid)]);
   return { ok: true };
 }
 export async function saveCustomerPrices(c: Ctx) {
@@ -232,7 +251,8 @@ export async function activity(c: Ctx) {
 }
 export async function backup(c: Ctx) {
   const tables = ['settings', 'counters', 'bill_types', 'suppliers', 'customers', 'products', 'prices', 'customer_prices', 'orders', 'order_sheets', 'order_cells',
-    'invoices', 'invoice_lines', 'invoice_sheets', 'invoice_versions', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'stock_counts', 'return_items', 'audit'];
+    'invoices', 'invoice_lines', 'invoice_sheets', 'invoice_versions', 'payments', 'supplier_bills', 'expenses', 'stock_moves', 'stock_counts', 'return_items', 'deliveries', 'delivery_events', 'delivery_items', 'audit',
+    'contact_lists', 'contacts', 'opt_outs', 'campaigns', 'campaign_runs', 'campaign_sends'];
   const res = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key NOT LIKE '\\_%' ESCAPE '\\'" : ''}`)));
   await audit(c, 'Downloaded a backup', '').run();
   return { made: new Date().toISOString(), tables: Object.fromEntries(tables.map((t, i) => [t, res[i].results])) };

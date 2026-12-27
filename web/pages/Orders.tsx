@@ -4,6 +4,7 @@ import type { Cell, Order, PriceRow, Product, Sheet } from '../../shared/types';
 import { get, newId, post, put } from '../api';
 import { orderDoc, unitTotals } from '../docs';
 import { Share } from '../Share';
+import { OrderDeliveries } from './Deliveries';
 import { cellOf, type Mode, SheetGrid, SheetSummary } from '../SheetGrid';
 import { A, Loading, nav, unsaved, useLoad, useRoute, useStore, useUnsaved } from '../store';
 import { blankCustomer, Check, CustomerPick, Do, F, Icon, Modal, OrderBadge, Seg, Text } from '../ui';
@@ -151,6 +152,7 @@ function Editor({ start, isNew, replace }: { start: Order; isNew?: boolean; repl
       {buy && may.edit && o.status === 'open' && <p style={{ marginTop: 12 }}><Do act={() => step('sent')}>I have sent it</Do></p>}</section>}
     {!buy && !dirty && !isNew && toBill.length > 1 && o.status === 'checked' && can('bills.edit') && <section className="panel"><h2>Sheets to put on this bill</h2><p className="muted" style={{ marginBottom: 6 }}>Untick a sheet to bill it separately.</p>{toBill.map((s) => <Check key={s.id} on={!skip.includes(s.id)} set={(v) => setSkip(v ? skip.filter((x) => x !== s.id) : [...skip, s.id])}>{s.title}</Check>)}</section>}
 
+    {!isNew && !dirty && <OrderDeliveries order={o} />}
     {(!closed || (!buy && !['delivered', 'cancelled'].includes(o.status) && can('bills.edit', 'deliveries.assign'))) && <div className="bar"><b>{total || 'Nothing filled in yet'}</b><span className="grow" />
       {dirty && <span className="muted small">Not saved</span>}
       {(dirty || isNew) && <Do className={'btn' + (isNew || mode === 'order' ? ' main-btn' : '')} disabled={closed} done="Order saved" act={() => save()}>Save order</Do>}
