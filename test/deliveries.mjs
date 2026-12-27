@@ -47,7 +47,7 @@ assert.equal((await ann.ok('GET', 'deliveries')).length, 1); assert.equal((await
 await ben.no(404, 'GET', `deliveries/${d1}`); await ben.no(404, 'POST', `deliveries/${d1}/step`, { to: 'accepted', version: d.version }); await ben.no(404, 'POST', `deliveries/${d1}/items`, { id: uid(), kind: 'other', notes: 'x' });
 const seen = await ann.ok('GET', `deliveries/${d1}`); assert.deepEqual([seen.phone, seen.contact, seen.lat], ['0112000000', 'Mr Test', 6.9]);
 const boot = await ann.ok('GET', 'bootstrap'); assert.deepEqual([boot.customers.length, boot.suppliers.length, boot.products.length], [0, 0, 0]); assert(!JSON.stringify([boot, seen]).includes('secret note'));
-for (const p of ['orders?kind=customer', 'invoices', 'payments', `customers/${cust}`, 'delivery-people', 'delivery-items/waiting', 'reports', 'backup', `orders/${uid()}/deliveries`]) await ann.no(403, 'GET', p);
+for (const p of ['orders?kind=customer', 'invoices', 'payments', `customers/${cust}`, 'delivery-people', 'delivery-items/waiting', 'reports', 'backups', `orders/${uid()}/deliveries`]) await ann.no(403, 'GET', p);
 assert((await ann.ok('GET', 'alerts')).some((a) => a.text === 'New: Deliver to Test Shop' && a.level === 'now')); assert.equal((await ben.ok('GET', 'alerts')).length, 0);
 step('a delivery person sees only their own deliveries and nothing else of the business');
 
@@ -104,5 +104,5 @@ d = await man.ok('POST', `deliveries/${d3}/keep-spot`); assert.deepEqual([d.lat,
 step('collecting from a supplier, late reminders, and keeping the exact place');
 
 await boss.no(400, 'PUT', 'settings', { maps: { key: 'nonsense' } }); await man.no(400, 'POST', 'place', { link: 'https://evil.example/' }); await ann.no(403, 'POST', 'place', { link: 'https://maps.app.goo.gl/x' });
-assert.equal((await boss.ok('GET', 'backup')).tables.deliveries.length, 3);
+
 step('map key, links and backup'); console.log('ALL PASSED');

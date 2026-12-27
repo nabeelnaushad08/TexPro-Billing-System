@@ -35,7 +35,7 @@ try {
   await o.getByText('1 changed').waitFor(); await o.waitForTimeout(3500); await o.screenshot({ path: `${out}/people.png`, fullPage: true });
   await o.goto(base + '/'); await o.locator('h1').first().waitFor(); await o.waitForTimeout(500); await o.screenshot({ path: `${out}/home-owner.png`, fullPage: true });
 
-  const want = { mgr: ['Home', 'Orders', 'Deliveries', 'Bills', 'Customers', 'Cheques', 'Payments', 'Stock', 'Buying orders', 'Suppliers', 'Products, prices', 'Expenses', 'Reports', 'Settings'], taker: ['Home', 'Orders', 'Customers', 'Products, prices', 'Settings'], stores: ['Home', 'Orders', 'Stock', 'Settings'], acc: ['Home', 'Orders', 'Deliveries', 'Bills', 'Customers', 'Cheques', 'Payments', 'Suppliers', 'Products, prices', 'Expenses', 'Reports', 'Settings'], driver: ['Home', 'Deliveries', 'Settings'] };
+  const want = { mgr: ['Home', 'Orders', 'Deliveries', 'Bills', 'Customers', 'Cheques', 'Payments', 'Stock', 'Buying orders', 'Suppliers', 'Products, prices', 'Expenses', 'Campaigns', 'Reports', 'Settings'], taker: ['Home', 'Orders', 'Customers', 'Products, prices', 'Settings'], stores: ['Home', 'Orders', 'Stock', 'Settings'], acc: ['Home', 'Orders', 'Deliveries', 'Bills', 'Customers', 'Cheques', 'Payments', 'Suppliers', 'Products, prices', 'Expenses', 'Reports', 'Settings'], driver: ['Home', 'Deliveries', 'Settings'] };
   await Promise.all(Object.keys(want).map(async (user) => {
     const p = await open(); await signIn(p, user); const items = await menu(p);
     // Other parts of the system may add their own pages, so look for what has to be there and what must not be.

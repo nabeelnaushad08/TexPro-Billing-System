@@ -43,8 +43,8 @@ export async function notify(env: AppEnv, userId: string) {
   await Promise.all(subs.map((s) => send(env, s.endpoint).catch((e) => console.error('Reminder failed', e))));
 }
 
-export async function remind(env: AppEnv, urgentOnly: boolean) {
-  const list = (await allAlerts(env)).filter((a) => !urgentOnly || a.level === 'now');
+export async function remind(env: AppEnv, urgentOnly: boolean, kind?: string) {
+  const list = (await allAlerts(env)).filter((a) => (!urgentOnly || a.level === 'now') && (!kind || a.kind === kind));
   if (!list.length) return;
   const subs = (await all(env, 'SELECT p.endpoint, u.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.active = 1')).filter((s) => forUser(list, person(s)).length).slice(0, 40);
   await Promise.all(subs.map((s) => send(env, s.endpoint).catch((e) => console.error('Reminder failed', e))));

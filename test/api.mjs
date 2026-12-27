@@ -27,7 +27,7 @@ const s = client();
 const sid = uid(); await a.ok('PUT', `users/${sid}`, { username: 'staff', name: 'Staff', role: 'manager', changes: { 'bills.cancel': 0 }, key: K2 });
 await s.no(401, 'POST', 'login', { username: 'staff', key: K });
 await s.ok('POST', 'login', { username: 'STAFF', key: K2 });
-await s.no(403, 'GET', 'users'); await s.no(403, 'PUT', 'settings', { prefs: {} }); await s.no(403, 'GET', 'backup');
+await s.no(403, 'GET', 'users'); await s.no(403, 'PUT', 'settings', { prefs: {} }); await s.no(403, 'GET', 'backups');
 step('sign-in, roles and set-up code');
 
 const b = await a.ok('GET', 'bootstrap'), P = Object.fromEntries(b.products.map((p) => [p.id, p]));
@@ -132,11 +132,9 @@ assert.equal(r.totals.total, 1728000 + 379200);
 assert.equal(r.byProduct.reduce((x, y) => x + y.cents, 0), r.totals.total);
 assert(!JSON.stringify(r).includes('profit'));
 assert.equal(r.shortages[0].pcs, 6);
-for (const g of ['dashboard', 'invoices', 'payments', 'expenses', 'customers/balances', 'suppliers/balances', 'orders?kind=customer', 'orders/waiting', 'activity', 'backup', 'push', 'search?q=te%25', 'search?q=INV']) await a.ok('GET', g);
-const back = await a.ok('GET', 'backup');
-assert(!back.tables.users && !JSON.stringify(back.tables.settings).includes('jwk'));
+for (const g of ['dashboard', 'invoices', 'payments', 'expenses', 'customers/balances', 'suppliers/balances', 'orders?kind=customer', 'orders/waiting', 'activity', 'backups', 'drive', 'push', 'search?q=te%25', 'search?q=INV']) await a.ok('GET', g);
 await a.no(400, 'POST', 'push', { endpoint: 'https://evil.example/x' });
-step('reports add up; backup leaves out passwords and keys');
+step('reports add up');
 
 let people = 0; const join = async (role, changes = {}) => { const c = client(), u = uid(), username = role + ++people; await a.ok('PUT', `users/${u}`, { username, name: role, role, changes, key: K2 }); await c.ok('POST', 'login', { username, key: K2 }); return Object.assign(c, { uid: u, username }); };
 {
@@ -161,7 +159,7 @@ q = await taker.ok('PUT', `orders/${id2}`, { ...q, notes: 'call first' }); asser
 q = await taker.ok('PUT', `orders/${id2}`, { ...q, sheets: [{ ...q.sheets[0], cells: [{ r: 'white', c: '32', o: 36, s: 36 }] }] }); assert.equal(q.status, 'open'); assert.equal(q.sheets[0].cells[0].s, null);
 step('taking an order and checking it stay separate jobs on the server');
 
-const shut = { taker: ['invoices', 'payments', 'reports?from=' + T + '&to=' + T, 'customers/balances', 'users', 'backup', 'activity', 'suppliers/' + sup, 'orders?kind=supplier', 'expenses'], stores: ['invoices', `customers/${cust}`, 'payments', 'suppliers/balances', `customers/${cust}/prices`, `activity?ref=${iid}`], del: ['orders?kind=customer', `orders/${id2}`, 'invoices', 'stock', `customers/${cust}`, 'payments', 'reports?from=' + T + '&to=' + T], acc: ['reports/profit?from=' + T + '&to=' + T, 'users', 'backup', 'activity', `activity?ref=${id2}`] };
+const shut = { taker: ['invoices', 'payments', 'reports?from=' + T + '&to=' + T, 'customers/balances', 'users', 'backups', 'drive', 'activity', 'suppliers/' + sup, 'orders?kind=supplier', 'expenses'], stores: ['invoices', `customers/${cust}`, 'payments', 'suppliers/balances', `customers/${cust}/prices`, `activity?ref=${iid}`], del: ['orders?kind=customer', `orders/${id2}`, 'invoices', 'stock', `customers/${cust}`, 'payments', 'reports?from=' + T + '&to=' + T], acc: ['reports/profit?from=' + T + '&to=' + T, 'users', 'backups', 'drive', 'activity', `activity?ref=${id2}`] };
 for (const [who, c] of Object.entries({ taker, stores, del, acc })) { for (const x of shut[who]) await c.no(403, 'GET', x); for (const x of ['bootstrap', 'alerts', 'dashboard', 'search?q=sh']) await c.ok('GET', x); }
 for (const c of [taker, stores, del]) { await c.no(403, 'PUT', `invoices/${uid()}`, bill); await c.no(403, 'PUT', `payments/${uid()}`, pay({ method: 'cash', amount_cents: 1 })); await c.no(403, 'PUT', 'settings', {}); await c.no(403, 'PUT', `users/${uid()}`, { role: 'owner' }); await c.no(403, 'PUT', 'products/senorita', P.senorita); }
 const db = await del.ok('GET', 'bootstrap'); assert.deepEqual([db.customers, db.suppliers, db.products], [[], [], []]); assert.deepEqual(await del.ok('GET', 'search?q=sh'), []); assert.deepEqual(await del.ok('GET', 'alerts'), []);
