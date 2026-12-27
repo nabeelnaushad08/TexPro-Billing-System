@@ -3,9 +3,8 @@
   "name": "texpro-billing-system",
   "main": "./src/index.ts",
   "compatibility_date": "2026-11-01",
-  // 02:30 UTC is 8:00 in the morning in Sri Lanka: sends the daily reminders
-  // Every minute: sends campaigns that are due
-  "triggers": { "crons": ["30 2 * * *", "* * * * *"] },
+  // 02:30 UTC is 8:00 in the morning in Sri Lanka: the daily reminders. 08:30 UTC is 14:00: urgent work still waiting. Every minute: campaigns that are due.
+  "triggers": { "crons": ["30 2 * * *", "30 8 * * *", "* * * * *"] },
   "observability": { "enabled": true },
   "assets": {
     "directory": "./dist/",

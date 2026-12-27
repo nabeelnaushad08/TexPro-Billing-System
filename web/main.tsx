@@ -102,8 +102,17 @@ function App() {
     try { const me = await get('me'); if (!me.user) return setState(me.setup ? 'setup' : 'login'); await reload(); setState('in'); } catch { setState((s) => (s === 'in' ? s : 'down')); }
   }, [reload]);
   useEffect(() => { begin(); const out = () => setState('login'); window.addEventListener('signed-out', out); if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); return () => window.removeEventListener('signed-out', out); }, [begin]);
-  useEffect(() => { setMenu(false); if (state === 'in') get('alerts').then(setAlerts, () => {}); }, [state, key]);
-  useEffect(() => { const t = setInterval(() => { if (state === 'in' && !document.hidden) get('alerts').then(setAlerts, () => {}); }, 10 * 60e3); return () => clearInterval(t); }, [state]);
+  // Looks for reminders on every page change and every 2 minutes. New urgent work is announced at once; old urgent work again every 30 minutes.
+  const known = useRef<{ keys: Set<string>; at: number } | null>(null);
+  const check = useCallback(() => get<Alert[]>('alerts').then((list) => {
+    setAlerts(list);
+    const urgent = list.filter((a) => a.level === 'now'), fresh = urgent.filter((a) => !known.current?.keys.has(a.link + a.text)), first = !known.current, again = Date.now() - (known.current?.at ?? 0) > 30 * 60e3;
+    if (!first && fresh.length) toast(`Urgent: ${fresh[0].text}${fresh.length > 1 ? `, and ${fresh.length - 1} more` : ''}`, true);
+    else if (!first && again && urgent.length) toast(`${urgent.length} urgent ${urgent.length === 1 ? 'job is' : 'jobs are'} still waiting. See the bell.`, true);
+    known.current = { keys: new Set(urgent.map((a) => a.link + a.text)), at: first || again || fresh.length ? Date.now() : known.current!.at };
+  }, () => {}), [toast]);
+  useEffect(() => { setMenu(false); if (state === 'in') check(); else known.current = null; }, [state, key, check]);
+  useEffect(() => { const t = setInterval(() => { if (state === 'in' && !document.hidden) check(); }, 2 * 60e3); return () => clearInterval(t); }, [state, check]);
 
   if (state === 'load') return <div className="empty muted">Loading</div>;
   if (state === 'down') return <div className="empty"><p>The system could not be reached. Check your internet connection.</p><button className="btn" onClick={begin}>Try again</button></div>;
