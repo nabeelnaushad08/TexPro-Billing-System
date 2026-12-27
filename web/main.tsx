@@ -14,10 +14,11 @@ import { Cheques, Expenses, Payments } from './pages/Money';
 import { ProductList, ProductPage, Stock } from './pages/Products';
 import { Reports } from './pages/Reports';
 import { Settings } from './pages/Settings';
+import { CampaignEdit, CampaignPage, Campaigns } from './pages/Campaigns';
 
 const MENU: [string, string, string][] = [
   ['/', 'Home', 'home'], ['/orders', 'Orders', 'orders'], ['/bills', 'Bills', 'bills'], ['/customers', 'Customers', 'people'], ['/cheques', 'Cheques', 'cheque'], ['/payments', 'Payments', 'pay'],
-  ['/stock', 'Stock', 'stock'], ['/buying', 'Buying orders', 'orders'], ['/suppliers', 'Suppliers', 'factory'], ['/products', 'Products, prices', 'products'], ['/expenses', 'Expenses', 'expense'], ['/reports', 'Reports', 'report'], ['/settings', 'Settings', 'settings'],
+  ['/stock', 'Stock', 'stock'], ['/buying', 'Buying orders', 'orders'], ['/suppliers', 'Suppliers', 'factory'], ['/products', 'Products, prices', 'products'], ['/expenses', 'Expenses', 'expense'], ['/campaigns', 'Campaigns', 'send'], ['/reports', 'Reports', 'report'], ['/settings', 'Settings', 'settings'],
 ];
 
 function page(path: string, q: URLSearchParams) {
@@ -34,6 +35,7 @@ function page(path: string, q: URLSearchParams) {
     case 'expenses': return <Expenses />;
     case 'products': return b ? <ProductPage key={path + q} id={b} copy={q.get('copy')} /> : <ProductList />;
     case 'stock': return <Stock key={q.get('p')} start={q.get('p')} />;
+    case 'campaigns': return b === 'new' ? <CampaignEdit key={path + q} copy={q.get('copy')} /> : b ? (c === 'edit' ? <CampaignEdit key={path} id={b} /> : <CampaignPage key={path} id={b} />) : <Campaigns key={path + q} tab={q.get('tab')} />;
     case 'reports': return <Reports />;
     case 'settings': return <Settings />;
   }
@@ -106,7 +108,7 @@ function App() {
     <div className="app">
       <nav className={'side' + (menu ? ' open' : '')} aria-label="Main">
         <A to="/" className="logo"><img src="/logo.png" alt="TexPro Marketing" /></A>
-        {MENU.map(([to, l, i]) => <A key={to} to={to} className={'item' + (on(to) ? ' on' : '')} onClick={() => setMenu(false)}><Icon n={i} />{l}</A>)}
+        {MENU.filter(([to]) => to !== '/campaigns' || boot.user.role === 'owner').map(([to, l, i]) => <A key={to} to={to} className={'item' + (on(to) ? ' on' : '')} onClick={() => setMenu(false)}><Icon n={i} />{l}</A>)}
         <div className="who">{boot.user.name}<br /><button onClick={async () => { await post('logout').catch(() => {}); location.href = '/'; }}>Sign out</button></div>
       </nav>
       <main className="main"><div className="top"><Search /><Bell alerts={alerts} /></div>{page(path, q)}</main>

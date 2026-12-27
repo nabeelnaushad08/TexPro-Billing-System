@@ -17,7 +17,8 @@
     "build": "vite build",
     "test": "vitest run",
     "test:api": "npm run build && node test/run.mjs api",
-    "test:ui": "npm run build && node test/run.mjs ui"
+    "test:ui": "npm run build && node test/run.mjs ui",
+    "test:campaigns": "npm run build && node test/run.mjs campaigns && node test/run.mjs campaigns-ui"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",

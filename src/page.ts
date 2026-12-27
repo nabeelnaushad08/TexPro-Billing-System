@@ -38,7 +38,7 @@ export async function publicPage(env: AppEnv, req: Request, url: URL): Promise<R
   // Mail services press Stop by posting to this address, so opening the link by itself never stops anything.
   if (at![2] && req.method === 'POST') {
     const mine = `SELECT address FROM campaign_sends WHERE run_id = ? AND person = ?`;
-    if (at![2] === 'stop') await stmt(env, `INSERT INTO opt_outs (address, how) ${mine} ON CONFLICT DO NOTHING`, s.run_id, s.person).run();
+    if (at![2] === 'stop') await stmt(env, `INSERT INTO opt_outs (address, how) SELECT address, 'person' FROM campaign_sends WHERE run_id = ? AND person = ? ON CONFLICT DO NOTHING`, s.run_id, s.person).run();
     else await stmt(env, `DELETE FROM opt_outs WHERE how = 'person' AND address IN (${mine})`, s.run_id, s.person).run();
     return at![2] === 'stop' ? wrap('Stopped', '', `${logo}<h1>You will not get these messages again</h1><p>${esc(c.company.name)} will not send you offers or price lists any more.</p><form method="post" action="/c/${s.id}/start"><button>That was a mistake, keep sending them</button></form>`)
       : wrap('Thank you', '', `${logo}<h1>Thank you</h1><p>You will keep getting messages from ${esc(c.company.name)}.</p>`);
