@@ -59,7 +59,7 @@ try {
 
   // the official WhatsApp service, then everything by itself
   await tab('Connections'); for (const [k, v] of [['Phone number ID', '1000001'], ['Business account ID', '1000002'], ['App ID', '1000003'], ['App secret', 'appsecret'], ['Access token', 'goodtoken']]) await box(k).fill(v);
-  await btn('Connect WhatsApp Business').click(); await p.getByText('Connected: Pretend Shop').waitFor(); await p.getByText('Callback URL').waitFor(); await shot('connected');
+  await btn('Connect WhatsApp Business').click(); await p.getByText('Connected: Pretend Shop').waitFor(); await p.getByText('Callback URL').waitFor(); await shot('connected'); await p.getByLabel(/Let campaigns go to customers by themselves/).click(); await p.waitForTimeout(600); assert(await p.getByLabel(/Let campaigns go to customers by themselves/).isChecked());
   await go('/campaigns/new'); await box('Name of this campaign').fill('Automatic'); await p.locator('textarea').fill('{name} hello'); await p.getByText('Meta checks the wording first').waitFor(); await p.locator('.note', { hasText: '{name}' }).first().waitFor();
   await p.locator('textarea').fill('Hello {name}, new stock today.'); await btn('Send now').last().click(); await p.getByText('Starting within a minute').waitFor(); await x.tick(); await x.tick(); assert(x.sent.length >= 2); await p.reload(); await p.getByText('Sent', { exact: true }).first().waitFor(); await shot('automatic'); await go('/campaigns'); await p.getByRole('link', { name: 'Automatic' }).waitFor(); await shot('all');
 

@@ -15,6 +15,7 @@ import * as asst from './assistant';
 export { BackupJob } from './backup';
 import * as camp from './campaigns';
 import { tick } from './sending';
+import * as own from './owners';
 import { publicPage } from './page';
 import { hook } from './whatsapp';
 import { type WaBox, unlock } from './vault';
@@ -97,8 +98,14 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', 'opt-outs', 'campaigns.send', camp.optOut],
   ['PUT', 'connections/mail', 'owner', camp.connectMail],
   ['PUT', 'connections/whatsapp', 'owner', camp.connectWhatsapp],
+  ['POST', 'connections/whatsapp/paid', 'owner', camp.allowPaid],
   ['POST', `connections/${ID}/off`, 'owner', camp.disconnect],
   ['GET', 'alerts', 'any', alertsFor],
+  ['GET', 'owner-alerts', 'owner', own.show],
+  ['PUT', 'owner-alerts', 'owner', own.saveOwners],
+  ['POST', 'owner-alerts/test', 'owner', own.test],
+  ['POST', 'owner-alerts/list', 'owner', own.listNow],
+  ['POST', 'owner-alerts/wording', 'owner', own.askAgain],
   ['GET', 'dashboard', 'any', dashboard],
   ['GET', 'reports', 'reports.view', mon.report],
   ['GET', 'reports/profit', 'costs.view', profit.profitReport],
@@ -201,6 +208,6 @@ export default {
     // 8:00 brings the day's work. 14:00 only reminds people whose urgent work is still waiting.
     if (event.cron === '30 2 * * *') ctx.waitUntil(push.remind(env, false));
     if (event.cron === '30 8 * * *') ctx.waitUntil(push.remind(env, true));
-    if (event.cron === '* * * * *') ctx.waitUntil(tick(env));
+    if (event.cron === '* * * * *') { ctx.waitUntil(tick(env)); if (new Date(event.scheduledTime).getUTCMinutes() % 5 === 0) ctx.waitUntil(own.ownerTick(env, event.scheduledTime)); }
   },
 } satisfies ExportedHandler<AppEnv>;

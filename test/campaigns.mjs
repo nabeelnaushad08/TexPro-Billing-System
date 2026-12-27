@@ -102,6 +102,8 @@ try {
 
   const wa = { phoneId: '1000001', wabaId: '1000002', appId: '1000003', token: 'goodtoken', secret: 'appsecret', daily: 250 };
   await a.no(400, /Bad token/, 'PUT', 'connections/whatsapp', { ...wa, token: 'nope' }); await a.ok('PUT', 'connections/whatsapp', wa);
+  const w0 = uid(); assert.equal((await put(w0, { action: 'now', whatsapp: 1, email: 0, message: 'Costs nothing' })).by_hand, 1); await x.tick(); assert.equal(x.sent.length, 0); // nothing that Meta charges for until the owner says yes
+  await g.no(403, /owner/i, 'POST', 'connections/whatsapp/paid', { on: true }); await a.ok('POST', 'connections/whatsapp/paid', { on: true });
   let o = await a.ok('GET', 'campaigns'); assert.equal(o.wa.shown, 'Pretend Shop +94 11 000 0000'); assert(!/goodtoken|appsecret/.test(JSON.stringify(o)));
   await a.no(400, /\{name\}/, 'PUT', `campaigns/${uid()}`, { ...C, action: 'now', whatsapp: 1, email: 0, message: '{name} hello' });
   x.rule.approve = false; const w2 = uid(), W = { action: 'now', whatsapp: 1, email: 0, media_id: media, message: 'Hello {name}, new stock', audience: { ...who, lists: [L] } };

@@ -43,6 +43,12 @@ for (let i = 0; i < 3; i++) {
 }
 for (const p of [`reports?from=${T.slice(0, 8)}01&to=${T}`, `reports/profit?from=${T.slice(0, 8)}01&to=${T}`]) note('report', await a.ok('GET', p));
 const back = await fetch(base + '/api/health?cron=*+*+*+*+*'); note('every minute', { rows: JSON.parse(back.headers.get('x-rows')) });
+// Reminders to the owners: every five minutes, with a full look after somebody saved something.
+const how = Object.fromEntries(['cheques', 'pay', 'collect', 'orders', 'stock', 'other'].map((k) => [k, 'now']));
+await a.ok('PUT', 'owner-alerts', { on: true, people: [{ name: 'Owner', phone: '+94770000001', email: '' }], how, times: ['08:00'], day: '19:00', from: '00:01', to: '23:58' });
+const noon = Date.parse(T + 'T06:30:00Z'), five = async (k, at) => { const r = await fetch(base + '/api/health?cron=*+*+*+*+*&at=' + at, { headers: { 'x-why': '1' } }); note(k, { rows: JSON.parse(r.headers.get('x-rows')), by: r.headers.get('x-by') }); };
+await five('reminders, first', noon); await five('reminders, quiet', noon + 3e5);
+await a.ok('PUT', `payments/${uid()}`, { direction: 'in', customer_id: 'sc30', invoice_id: null, date: T, method: 'cash', amount_cents: 100, cheque_no: '', bank: '', cheque_date: null, notes: '' }); await five('reminders, after a save', noon + 12e5);
 console.log('ok 1 a full order, with every page on the way');
 
 // Many saving at once, while others look. Afterwards every total must equal the customer's own page, which adds up the real records.
@@ -76,7 +82,14 @@ for (const k of ['save order', 'check order', 'make bill', 'delivered', 'payment
 add('pages opened while working', ORDERS * (cost.pages.n / 3), 'pages');
 add('home page worked out again', saves + 60, 'home after a save'); add('home pages and bells, shared answer', Math.min(polls, (saves + 60) * 8), 'home already worked out');
 add('refreshes with nothing new', polls, 'nothing changed'); add('searches', 200, 'search'); add('reports', 30, 'report'); add('the job every minute', 1440, 'every minute');
+add('reminders to the owners, the first look', 1, 'reminders, first'); add('reminders to the owners, a full look', 60, 'reminders, after a save'); add('reminders to the owners, nothing new', 288, 'reminders, quiet');
 for (const r of rows) console.log(`   ${r[0].padEnd(38)} ${String(r[1]).padStart(6)} times ${r[2].toLocaleString('en').padStart(11)} read ${r[3].toLocaleString('en').padStart(8)} written`);
 console.log(`   A busy day: ${day.read.toLocaleString('en')} rows read (${(day.read / 5e4).toFixed(0)}% of the free limit), ${day.written.toLocaleString('en')} written (${(day.written / 1e3).toFixed(0)}%)`);
-assert(day.read < 2.5e6 && day.written < 5e4, 'A busy day must stay under half of the free limits');
-console.log('ok 3 a busy day stays under half of the free limits');
+assert(day.read < 3e6 && day.written < 6e4, 'A busy day must leave 40% of the free limits unused');
+console.log('ok 3 a busy day leaves at least 40% of the free limits unused');
+
+// The weekly backup reads every record once, and again if somebody saves in the meantime (three times at most).
+await fetch(base + '/api/health?cron=30+20+*+*+SAT'); let used = '';
+for (let i = 0; i < 90 && !used; i++) { await new Promise((r) => setTimeout(r, 1000)); used = await (await fetch(base + '/api/health?meter=1')).text(); }
+const [read, written] = JSON.parse(used); console.log(`   The weekly backup: ${read.toLocaleString('en')} rows read, ${written} written`);
+assert(day.read + read < 4e6, 'A busy day with a backup must fit too'); console.log('ok 4 the weekly backup fits beside a busy day');

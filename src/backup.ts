@@ -36,14 +36,25 @@ export async function plan(env: AppEnv): Promise<{ tables: Table[]; other: strin
 const asJson = (c: string) => `CASE typeof(${c}) WHEN 'blob' THEN '{"b":"' || hex(${c}) || '"}' ELSE json_quote(${c}) END`;
 /**
  * The next rows of a table as ready-made text. The database writes the JSON, so this server hardly works.
- * It first chooses the rows by their size, then reads only those, so a table full of pictures is taken a few at a time.
+ * Every row looked at counts towards Cloudflare's daily limit, so rows are normally taken straight away, `take` at a time.
+ * Only a table with pictures first chooses its rows by their size, so that a few are taken at a time.
  */
-async function readRows(env: AppEnv, t: Table, after: number, room: number) {
+export async function readRows(env: AppEnv, t: Table, after: number, room: number, take: number): Promise<{ last: number | null; n: number; text: string | null; done: boolean }> {
   const secret = t.name === 'settings' ? ` AND key NOT LIKE '\\_%' ESCAPE '\\'` : '', c = t.cols.map((x) => 't.' + q(x));
-  return one<{ last: number | null; n: number; text: string | null }>(env, `
-    WITH sized AS (SELECT t.rowid r, ${joined(c.map((x) => `coalesce(length(${x}) * CASE typeof(${x}) WHEN 'blob' THEN 2 ELSE 1 END, 0) + 5`), ' + ')} size FROM ${q(t.name)} t WHERE t.rowid > ?1${secret} ORDER BY t.rowid LIMIT 2000),
+  type Got = { last: number | null; n: number; text: string | null };
+  if (!/\bBLOB\b/i.test(t.sql)) {
+    for (let k = take; ; k = Math.ceil(k / 5)) {
+      try {
+        const x = (await one<Got>(env, `SELECT max(r) last, count(*) n, group_concat(j, char(10)) text FROM (SELECT t.rowid r, '[' || ${joined(c.map(asJson), " || ',' || ")} || ']' j FROM ${q(t.name)} t WHERE t.rowid > ?1${secret} ORDER BY t.rowid LIMIT ?2)`, after, k))!;
+        return { ...x, done: x.n < k };
+      } catch (e) { if (k === 1) throw e; } // very long rows: fewer at a time
+    }
+  }
+  const x = (await one<Got>(env, `
+    WITH sized AS (SELECT t.rowid r, ${joined(c.map((x) => `coalesce(length(${x}) * CASE typeof(${x}) WHEN 'blob' THEN 2 ELSE 1 END, 0) + 5`), ' + ')} size FROM ${q(t.name)} t WHERE t.rowid > ?1${secret} ORDER BY t.rowid LIMIT 40),
       chosen AS (SELECT r FROM (SELECT r, sum(size) OVER (ORDER BY r) - size before FROM sized) WHERE before < ?2)
-    SELECT max(r) last, count(*) n, group_concat(j, char(10)) text FROM (SELECT p.r, '[' || ${joined(c.map(asJson), " || ',' || ")} || ']' j FROM chosen p CROSS JOIN ${q(t.name)} t ON t.rowid = p.r ORDER BY p.r)`, after, room);
+    SELECT max(r) last, count(*) n, group_concat(j, char(10)) text FROM (SELECT p.r, '[' || ${joined(c.map(asJson), " || ',' || ")} || ']' j FROM chosen p CROSS JOIN ${q(t.name)} t ON t.rowid = p.r ORDER BY p.r)`, after, room))!;
+  return { ...x, done: !x.n };
 }
 
 const gzip = async (text: string) => new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
@@ -73,12 +84,12 @@ export class BackupJob extends WorkflowEntrypoint<AppEnv, { id: string }> {
           const from = { t, after };
           const r = await go(`${attempt} part ${parts.length}`, async () => {
             const out: string[] = [], got: Record<string, number> = {};
-            let { t, after } = from, room = PART;
+            let { t, after } = from, room = PART, take = 200;
             while (t < todo.length && room > 0) {
-              const x = (await readRows(env, todo[t], after, room))!;
+              const x = await readRows(env, todo[t], after, room, take);
               if (after < 0) out.push(JSON.stringify({ t: todo[t].name }));
-              if (x.n) { out.push(x.text!); got[todo[t].name] = (got[todo[t].name] ?? 0) + x.n; room -= x.text!.length; after = x.last!; }
-              if (!x.n) { t++; after = -1; }
+              if (x.n) { out.push(x.text!); got[todo[t].name] = (got[todo[t].name] ?? 0) + x.n; room -= x.text!.length; after = x.last!; take = Math.max(20, Math.min(2000, Math.ceil(Math.max(room, 0) / (x.text!.length / x.n)))); }
+              if (x.done) { t++; after = -1; take = 200; }
             }
             return { ...(await write(out)), t, after, got };
           });

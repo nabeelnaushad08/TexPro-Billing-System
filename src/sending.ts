@@ -7,6 +7,7 @@ import { type Mail, MailError, Smtp, compose } from './smtp';
 import { WaError, advanceTemplate, pendingTemplates, sendTemplate } from './whatsapp';
 import { mailBody } from './page';
 import { remind } from './push';
+import { ownerCount } from './owners';
 import { type Audience, type PriceTable, cleanEmail, cleanPhone, nextTime, personal, priceTables } from '../shared/campaign';
 import { addDays, companyOf, printedCompany, today } from '../shared/calc';
 import type { Company } from '../shared/types';
@@ -118,14 +119,15 @@ export function message(c: Content, name: string, to: string, id: string | null)
   return { to, toName: name, subject: personal(c.subject, name).slice(0, 200), stop: id ? `${link}/stop` : undefined, ...mailBody(c, name, link) };
 }
 
-const PAUSE = new Set([190, 10, 200, 368, 130497, 131005, 131031, 131042, 131045, 131057, 131063, 132001, 132015, 132016]), SLOW = new Set([4, 80007, 130429, 131048, 131056, 131064]);
+export const PAUSE = new Set([190, 10, 200, 368, 130497, 131005, 131031, 131042, 131045, 131057, 131063, 132001, 132015, 132016]), SLOW = new Set([4, 80007, 130429, 131048, 131056, 131064]);
 async function whatsapps(env: AppEnv, now: number) {
   if (!(await one(env, `SELECT 1 FROM campaign_sends s JOIN campaign_runs r ON r.id = s.run_id JOIN wa_templates t ON t.name = r.wa_template WHERE s.status = 'queued' AND s.channel = 'whatsapp' AND r.status = 'sending' AND r.retry_at <= ? AND t.state = 'approved' LIMIT 1`, now))) return;
-  const box = await unlock<WaBox>(env, '_wa'), n = box ? Math.min(20, await left(env, 'whatsapp', box.daily, now)) : 1;
+  const box = await unlock<WaBox>(env, '_wa'), n = box ? Math.min(20, await left(env, 'whatsapp', box.daily - (await ownerCount(env)), now)) : 1;
   if (n <= 0) return;
   const rows = await take(env, 'whatsapp', n, now);
   if (!rows.length) return;
   if (!box) return void (await hold(env, rows, 'Connect WhatsApp Business to send these', 15 * 60e3));
+  if (!box.paid) return void (await hold(env, rows, 'Meta charges for these, so they were not sent. Send them by hand for free, or allow it under Connections.', 15 * 60e3));
   const by = await contents(env, rows);
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i], x = by.get(r.run_id)!;

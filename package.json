@@ -26,6 +26,7 @@
     "test:usage": "npm run build && node test/run.mjs usage",
     "test:speed": "npm run build && node test/run.mjs speed",
     "test:roles": "npm run build && node test/run.mjs roles",
+    "test:owners": "npm run build && node test/run.mjs owners && node test/run.mjs owners-ui",
     "test:campaigns": "npm run build && node test/run.mjs campaigns && node test/run.mjs campaigns-ui",
     "test:pictures": "npm run build && node test/run.mjs pictures"
   },

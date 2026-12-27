@@ -2,6 +2,7 @@
 import { type AppEnv, all, one, sameText, hex, sha256, stmt } from './lib';
 import type { WaBox } from './vault';
 import { templateLang } from '../shared/campaign';
+import { charged, wrote } from './owners';
 
 const VERSION = 'v27.0';
 export class WaError extends Error { constructor(public code: number, public status: number, message: string) { super(message); } }
@@ -17,7 +18,7 @@ export async function graph(env: AppEnv, token: string, path: string, init: { me
   return d;
 }
 
-export interface Spec { body: string; media_id: string | null; origin: string }
+export interface Spec { body: string; media_id: string | null; origin: string; /** Set for wording that is not a campaign. */ ready?: { category: 'utility'; components: unknown[] } }
 /** The same wording always gets the same name, so Meta is asked to approve it only once. */
 export async function templateFor(env: AppEnv, message: string, media: string | null, origin: string) {
   const body = message.trim().replace(/\r/g, '').replace(/[ \t]{4,}/g, '   ').replace(/\n{3,}/g, '\n\n').replaceAll('{name}', '{{name}}');
@@ -29,13 +30,17 @@ export async function templateFor(env: AppEnv, message: string, media: string | 
 export async function advanceTemplate(env: AppEnv, box: WaBox, name: string) {
   const t = await one(env, 'SELECT * FROM wa_templates WHERE name = ?', name);
   if (!t || t.state === 'approved' || t.state === 'rejected') return;
-  const put = (state: string, reason: string) => stmt(env, 'UPDATE wa_templates SET state = ?, reason = ?, checked_at = ? WHERE name = ?', state, reason.slice(0, 300), Date.now(), name).run();
+  const put = (state: string, reason: string, category = '') => stmt(env, `UPDATE wa_templates SET state = ?, reason = ?, checked_at = ?, category = coalesce(nullif(?, ''), category) WHERE name = ?`, state, reason.slice(0, 300), Date.now(), String(category).toLowerCase(), name).run();
   const from = (s: string): string => (s === 'APPROVED' ? 'approved' : ['REJECTED', 'DISABLED', 'PAUSED', 'DELETED'].includes(s) ? 'rejected' : 'pending');
   try {
-    const found = (await graph(env, box.token, `${box.wabaId}/message_templates?name=${name}&fields=name,status,rejected_reason`)).data?.find((x: any) => x.name === name);
-    if (found) return void (await put(from(found.status), from(found.status) === 'rejected' ? `Meta did not approve this wording${found.rejected_reason && found.rejected_reason !== 'NONE' ? `: ${String(found.rejected_reason).toLowerCase().replace(/_/g, ' ')}` : ''}` : ''));
+    const found = (await graph(env, box.token, `${box.wabaId}/message_templates?name=${name}&fields=name,status,category,rejected_reason`)).data?.find((x: any) => x.name === name);
+    if (found) return void (await put(from(found.status), from(found.status) === 'rejected' ? `Meta did not approve this wording${found.rejected_reason && found.rejected_reason !== 'NONE' ? `: ${String(found.rejected_reason).toLowerCase().replace(/_/g, ' ')}` : ''}` : '', found.category));
     if (t.state === 'pending') return void (await put('pending', ''));
     const spec: Spec = JSON.parse(t.spec), components: any[] = [];
+    if (spec.ready) {
+      const r = await graph(env, box.token, `${box.wabaId}/message_templates`, { json: { name, language: t.lang, category: spec.ready.category, parameter_format: 'named', components: spec.ready.components } });
+      return void (await put(from(r.status), from(r.status) === 'rejected' ? 'Meta did not approve this wording' : '', r.category));
+    }
     if (spec.media_id) {
       const m = await one(env, 'SELECT mime, data FROM media WHERE id = ?', spec.media_id), bytes = bytesOf(m.data);
       const up = await graph(env, box.token, `${box.appId}/uploads?file_name=sample.jpg&file_length=${bytes.length}&file_type=${encodeURIComponent(m.mime)}`, { method: 'POST' });
@@ -80,12 +85,15 @@ export async function hook(env: AppEnv, req: Request, url: URL, open: () => Prom
   const list: D1PreparedStatement[] = [];
   for (const v of (data.entry ?? []).flatMap((e: any) => e.changes ?? []).map((c: any) => c.value ?? {})) {
     for (const s of v.statuses ?? []) {
+      if (s.pricing?.billable === true || s.pricing?.type === 'regular') list.push(charged(env, String(s.id)));
       const before = { sent: "'sending'", delivered: "'sending','sent'", read: "'sending','sent','delivered'", failed: "'sending','sent'" }[s.status as string], code = s.errors?.[0]?.code;
       if (!before) continue;
       list.push(stmt(env, `UPDATE campaign_sends SET status = ?, error = ? WHERE provider_id = ? AND status IN (${before})`, s.status, s.status === 'failed' ? String(s.errors?.[0]?.error_data?.details ?? s.errors?.[0]?.title ?? 'Not delivered').slice(0, 300) : '', String(s.id)));
+      list.push(stmt(env, `UPDATE alert_sends SET status = ?, error = ? WHERE provider_id = ? AND status IN (${before})`, s.status, s.status === 'failed' ? String(s.errors?.[0]?.error_data?.details ?? s.errors?.[0]?.title ?? 'Not delivered').slice(0, 300) : '', String(s.id)));
       if (code === 131050) list.push(stmt(env, `INSERT INTO opt_outs (address, how) SELECT address, 'person' FROM campaign_sends WHERE provider_id = ? ON CONFLICT DO NOTHING`, String(s.id)));
     }
     for (const m of v.messages ?? []) {
+      if (/^\d{9,15}$/.test(String(m.from))) list.push(wrote(env, String(m.from), Number(m.timestamp) * 1000 || Date.now()));
       const t = String(m.text?.body ?? m.button?.text ?? '').trim();
       if (/^(stop|unsubscribe|stop (all|offers|messages)|නවත්වන්න|நிறுத்து)[.!]*$/iu.test(t) && /^\d{9,15}$/.test(String(m.from))) list.push(stmt(env, `INSERT INTO opt_outs (address, how) VALUES (?,'person') ON CONFLICT DO NOTHING`, String(m.from)));
     }

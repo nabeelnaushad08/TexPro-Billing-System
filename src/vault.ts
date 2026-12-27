@@ -10,7 +10,7 @@ const b64 = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uin
 const raw = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 export interface MailBox { host: string; port: number; user: string; pass: string; name: string; daily: number }
-export interface WaBox { phoneId: string; wabaId: string; appId: string; token: string; secret: string; verify: string; daily: number; shown: string }
+export interface WaBox { phoneId: string; wabaId: string; appId: string; token: string; secret: string; verify: string; daily: number; shown: string; /** Meta's own test number: it needs no payment method, so nothing can be charged. */ test?: boolean; /** The owner agreed that campaigns are charged. */ paid?: boolean }
 
 export async function lock(env: AppEnv, name: '_mail' | '_wa', open: Record<string, unknown>, hidden: Record<string, string>) {
   const iv = crypto.getRandomValues(new Uint8Array(12)), box = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(env), new TextEncoder().encode(JSON.stringify(hidden)));
