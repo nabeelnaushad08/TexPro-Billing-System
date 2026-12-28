@@ -34,6 +34,7 @@ Rules worth keeping:
 - In the profit, a return takes off its value and gives back the cost of goods that can be sold again. It counts on the day of the return, so an earlier month never moves.
 - Every Print button goes through `print()` in `web/device.ts`, which prints the way that one device is set to (Settings, Printing): the print window, straight to a thermal printer through RawBT on Android, a printer app, or a computer that has the system open. The choice is kept in the browser, never in the database.
 - On a thermal roll a receipt is a picture (`web/roll.ts`), so Sinhala, Tamil and the logo print on every printer. `test/printer.mjs` is a pretend printer that reads the bytes back.
+- `web/public/heal.js` repairs a browser that was given the front page in place of a program file while an update was going live. Program files are kept for a year, so without it that person has a blank screen.
 - Paper can be any size (`web/size.ts`). Do not test for the names of papers. Ask `shape()`.
 - `src/printing.ts` hands a print from a phone to a computer over one sleeping connection (a Durable Object, part of the free plan). It keeps nothing. Never replace it with something that asks the database again and again.
 - A print that came from another device is shown in a sandbox where nothing can run. Keep it that way: any signed-in person can send one.
