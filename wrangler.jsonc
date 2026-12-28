@@ -11,6 +11,9 @@
   "ai": { "binding": "AI" },
   "kv_namespaces": [{ "binding": "BACKUPS", "id": "fc0afe5f83b94ffbb987017e4db7385a" }],
   "workflows": [{ "name": "texpro-backup", "binding": "BACKUP_JOB", "class_name": "BackupJob" }],
+  // Hands a print from a phone to a computer that has the system open. It keeps nothing, and it is part of the free plan.
+  "durable_objects": { "bindings": [{ "name": "PRINT_RELAY", "class_name": "PrintRelay" }] },
+  "migrations": [{ "tag": "print-relay", "new_sqlite_classes": ["PrintRelay"] }],
   "observability": { "enabled": true },
   "assets": {
     "directory": "./dist/",

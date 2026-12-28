@@ -21,6 +21,8 @@ import { hook } from './whatsapp';
 import { type WaBox, unlock } from './vault';
 import * as del from './deliveries';
 import * as lab from './labeling';
+import * as prt from './printing';
+export { PrintRelay } from './printing';
 import { alertsFor, dashboard } from './dashboard';
 
 const ID = '([A-Za-z0-9_-]{1,64})';
@@ -141,6 +143,9 @@ const routes: [string, RegExp, Who, Handler][] = ([
   ['POST', 'assistant', 'any', asst.understand],
   ['POST', 'assistant/hear', 'any', asst.hear],
   ['GET', 'assistant/find', 'any', asst.find],
+  ['GET', 'print/station', ['bills.view', 'orders.view'], prt.openStation],
+  ['GET', 'print/stations', 'any', prt.stations],
+  ['POST', 'print', 'any', prt.sendPrint],
   ['GET', 'push', 'any', push.pushKey],
   ['POST', 'push', 'any', push.subscribe],
 ] as [string, string, Who, Handler][]).map(([m, p, w, h]) => [m, new RegExp(`^/api/${p}$`), w, h]);
@@ -183,7 +188,8 @@ async function api(req: Request, env: AppEnv, url: URL): Promise<Response> {
     if (who === 'owner') ownerOnly(c); else if (who !== 'any') need(c, ...(Array.isArray(who) ? who : [who]));
     let out: unknown;
     // Also after a save that failed: part of it may have gone in.
-    try { out = await handler(c); } finally { if (method !== 'GET' && !/^\/api\/(assistant|push|campaigns\/audience)/.test(path)) await newMark(env); }
+    try { out = await handler(c); } finally { if (method !== 'GET' && !/^\/api\/(assistant|push|print|campaigns\/audience)/.test(path)) await newMark(env); }
+    if (out instanceof Response && out.webSocket) return out;
     const res = out instanceof Response ? new Response(out.body, out) : Response.json(out);
     if (tag) res.headers.set('x-mark', tag);
     return res;
@@ -210,6 +216,7 @@ export default {
       const known = e instanceof HttpError;
       res = Response.json({ error: known ? e.message : 'Something went wrong on the server. Nothing was changed. Please try again.' }, { status: known ? e.status : 500 });
     }
+    if (res.webSocket) return res;
     res = new Response(res.body, res);
     // Only a product picture says for itself that the device may keep it.
     if (!res.ok || !res.headers.has('cache-control')) res.headers.set('cache-control', 'no-store');

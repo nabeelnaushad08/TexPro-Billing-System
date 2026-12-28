@@ -6,6 +6,7 @@ import { formatMoney } from '../shared/calc';
 import { type Perm, roleTitle } from '../shared/access';
 import { ApiError, get, passwordKey, post, prime, saved } from './api';
 import { A, StoreContext, nav, useRoute, type Boot } from './store';
+import { PrintJob, Station } from './Printer';
 import { F, Icon, Text } from './ui';
 import { Home } from './pages/Home';
 import { OrderList, OrderPage } from './pages/Orders';
@@ -155,6 +156,7 @@ function App() {
         <button onClick={() => setMenu(!menu)} aria-expanded={menu}><Icon n="menu" />More</button>
       </nav>
     </div>
+    <PrintJob /><Station />
     {msg && <div className={'toast' + (msg.bad ? ' bad' : '')} role={msg.bad ? 'alert' : 'status'} onClick={() => setMsg(null)}>{msg.text}</div>}
   </StoreContext.Provider>;
 }

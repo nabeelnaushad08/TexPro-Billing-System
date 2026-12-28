@@ -3,7 +3,7 @@ import { addDays, calcInvoice, formatMoney, formatPercent, formatQty, found, gro
 import type { Cell, Customer, DiscountShow, Invoice, InvoiceVersion, Line, Order, OwnPrice, Sheet } from '../../shared/types';
 import { get, newId, post, put } from '../api';
 import { billDoc, methodName, unitTotals } from '../docs';
-import { print } from '../print';
+import { print } from '../device';
 import { SheetGrid } from '../SheetGrid';
 import { boxLabel, oneSize, SizesPicker } from '../Boxes';
 import { Preview, Share, useCopies, usePaper } from '../Share';
@@ -156,7 +156,7 @@ function Editor({ old, from, order, sheetIds = [], customer }: { old?: Invoice; 
     unsaved.on = false; setDirty(false);
     if (used.some((l) => l.keep === 'standard')) await reload();
     nav('/bills/' + r.id, true);
-    if (andPrint) await print(billDoc(r, boot.company, c!), paper, copies);
+    if (andPrint) { const said = await print(billDoc(r, boot.company, c!), paper, copies); if (said) toast(said); }
   };
 
   /** Which sizes a line takes from the stock. Order sheets already say it box by box. */

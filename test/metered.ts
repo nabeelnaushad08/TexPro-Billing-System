@@ -15,6 +15,7 @@ function metered(env: any) {
   const DB = { prepare: (sql: string) => wrap(sql, env.DB.prepare(sql)), batch: async (l: any[]) => { const r = await env.DB.batch(l.map((x) => x.st)); r.forEach((x: any, i: number) => count(l[i].sql, x.meta)); return r; } };
   return { env: { ...env, DB }, used };
 }
+export { PrintRelay } from '../src/index';
 /** The weekly backup, counted in the same way. What it used is left beside the copy. */
 export class BackupJob extends Job {
   meter: { read: number; written: number };

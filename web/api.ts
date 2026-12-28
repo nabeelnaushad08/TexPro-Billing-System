@@ -21,7 +21,7 @@ export async function api<T = any>(method: 'GET' | 'PUT' | 'POST', path: string,
   } catch {
     throw new ApiError(0, 'No internet connection. Nothing was lost: check the connection and try again.');
   }
-  if (method !== 'GET' && !/^(assistant|push|login)/.test(path)) saved.at = Date.now();
+  if (method !== 'GET' && !/^(assistant|push|print|login)/.test(path)) saved.at = Date.now();
   const data = await answer(path, r);
   if (!r.ok) {
     if (r.status === 401 && path !== 'login' && path !== 'bootstrap') window.dispatchEvent(new Event('signed-out'));

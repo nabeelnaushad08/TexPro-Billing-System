@@ -1,6 +1,7 @@
 // One description of a document, drawn two ways: as a page for any printer, and as a PDF file.
 import { companyLines } from '../shared/calc';
-import type { Company, Layout, Paper } from '../shared/types';
+import type { Company, Layout } from '../shared/types';
+import { shape, type Size } from './size';
 
 export type Block =
   | { t: 'table'; cols: { label: string; right?: boolean; w: number }[]; rows: string[][]; foot?: string[]; slim: { main: string; sub?: string; right: string }[] }
@@ -9,11 +10,10 @@ export type Block =
   | { t: 'text'; text: string };
 export interface Doc { file: string; heading: string; company: Company | null; meta: [string, string][]; to: { label: string; lines: string[] } | null; blocks: Block[]; signs?: string[]; /** A signature drawn on the screen, shown over the last line. */ signed?: string | null; footer?: string }
 
-const MM: Record<Paper, [number, number]> = { A4: [210, 297], A5: [148, 210], '80': [80, 0], '58': [58, 0] };
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const colGap = (l: Layout, i: number) => i > 0 && l.cols[i].group !== l.cols[i - 1].group;
 const hasSum = (l: Layout) => l.rowGroups.length < l.rows.length || l.colGroups.length < l.cols.length;
-const slimRows = (b: Extract<Block, { t: 'grid' }>) => b.layout.rows.map((r) => ({ label: r.label || 'Other', items: b.layout.cols.map((c) => [c.label, b.value(r.id, c.id)]).filter((x) => x[1]) })).filter((r) => r.items.length);
+export const slimRows = (b: Extract<Block, { t: 'grid' }>) => b.layout.rows.map((r) => ({ label: r.label || 'Other', items: b.layout.cols.map((c) => [c.label, b.value(r.id, c.id)]).filter((x) => x[1]) })).filter((r) => r.items.length);
 
 /* ---------- printing ---------- */
 const CSS = `*{box-sizing:border-box}body{margin:0;color:#000;font-family:'Libre Franklin Variable','Segoe UI',Arial,sans-serif;line-height:1.35;font-variant-numeric:tabular-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -26,8 +26,8 @@ p,h1,h2{margin:0}.top{display:flex;justify-content:space-between;gap:8mm;align-i
 .slim h1{text-align:center;font-size:1.35em;margin:1.5mm 0}.slim .c{text-align:center}.slim .logo{margin:0 auto 1mm;height:11mm}.slim hr{border:0;border-top:.3mm dashed #000;margin:1.6mm 0}.lr{display:flex;justify-content:space-between;gap:2mm}.lr span:last-child{white-space:nowrap}.big{font-size:1.25em;font-weight:700}.slim .x,.slim .foot{margin-top:2mm;color:#000}.copy+.copy{break-before:page}`;
 
 /** Several copies are pages of one print job, so they come out of any printer with one press. */
-export function toHtml(d: Doc, paper: Paper, copies = 1): string {
-  const slim = paper === '80' || paper === '58', c = d.company, size = { A4: '10.5pt', A5: '8.5pt', '80': '9.5pt', '58': '8pt' }[paper];
+export function toHtml(d: Doc, paper: Size, copies = 1): string {
+  const { w, h: tall, roll, slim, edge, pt } = shape(paper), c = d.company;
   const logo = c && !c.hide.includes('logo') ? `<img class="logo" src="${location.origin}/logo.png" alt="">` : '';
   const comp = c ? companyLines(c) : [];
   let h = '';
@@ -61,29 +61,33 @@ export function toHtml(d: Doc, paper: Paper, copies = 1): string {
     }
     if (d.signs) h += `<div class="signs">${d.signs.map((s, i) => `<div>${d.signed && i === d.signs!.length - 1 ? `<img src="${esc(d.signed)}" alt="">` : ''}${esc(s)}</div>`).join('')}</div>`;
   }
+  if (slim && d.signed) h += `<div class="c"><img src="${esc(d.signed)}" alt="" style="height:15mm;max-width:100%;margin-top:3mm"><p>${esc(d.signs?.at(-1) ?? 'Signature')}</p></div>`;
   if (d.footer) h += `<p class="foot">${esc(d.footer)}</p>`;
-  const [w, hh] = MM[paper], pad = slim ? (paper === '80' ? '3mm 4mm 6mm' : '2mm 3mm 6mm') : '0';
-  const page = slim ? '' : `@page{size:${w}mm ${hh}mm;margin:${paper === 'A4' ? 13 : 9}mm}`;
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(d.file)}</title><style>${page}${CSS}body{font-size:${size}}${slim ? `body{width:${w}mm}.copy{padding:${pad}}` : ''}@media screen{body{${slim ? '' : `padding:${paper === 'A4' ? 13 : 9}mm;width:${w}mm`}}}</style></head><body class="${slim ? 'slim' : ''}">${`<div class="copy">${h}</div>`.repeat(copies)}</body></html>`;
+  const pad = w >= 70 ? '3mm 4mm 6mm' : '2mm 3mm 6mm', page = roll ? '' : `@page{size:${w}mm ${tall}mm;margin:${edge}mm}`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(d.file)}</title><style>${page}${CSS}body{font-size:${pt}pt}${roll ? `body{width:${w}mm}.copy{padding:${pad}}` : `@media screen{body{padding:${edge}mm;width:${w}mm}}`}</style></head><body class="${slim ? 'slim' : ''}">${`<div class="copy">${h}</div>`.repeat(copies)}</body></html>`;
 }
 
-export const paperWidth = (p: Paper) => MM[p][0];
+export const paperWidth = (p: Size) => shape(p).w;
 
-/** Opens the printer straight away. The page is already the right size, including the length of a receipt roll. */
-export function print(d: Doc, paper: Paper, copies = 1): Promise<void> {
+/** Opens the print window of the device straight away. Buttons call print() in device.ts, which comes here unless the device is set to another way. The page is already the right size, including the length of a receipt roll. */
+export const printWindow = (d: Doc, paper: Size, copies = 1) => printHtml(toHtml(d, paper, copies), paper);
+/** `from` says the page came from another device. Then nothing in it may run, only be printed. */
+export function printHtml(html: string, paper: Size, from = false): Promise<void> {
+  const { w, roll } = shape(paper);
   return new Promise((done, fail) => {
     document.getElementById('printer')?.remove();
     const f = document.createElement('iframe');
     f.id = 'printer';
-    f.style.cssText = `position:fixed;left:-9999px;top:0;width:${MM[paper][0]}mm;height:400mm;border:0`;
-    f.srcdoc = toHtml(d, paper, copies);
+    if (from) f.setAttribute('sandbox', 'allow-same-origin allow-modals');
+    f.style.cssText = `position:fixed;left:-9999px;top:0;width:${w}mm;height:400mm;border:0`;
+    f.srcdoc = html;
     f.onload = async () => {
       try {
         const doc = f.contentDocument!, win = f.contentWindow!;
         await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
-        if (MM[paper][1] === 0) {
+        if (roll) {
           const s = doc.createElement('style'), mm = Math.ceil((doc.querySelector('.copy')!.getBoundingClientRect().height * 25.4) / 96) + 2;
-          s.textContent = `@page{size:${MM[paper][0]}mm ${Math.max(mm, MM[paper][0] + 1)}mm;margin:0}`;
+          s.textContent = `@page{size:${w}mm ${Math.max(mm, w + 1)}mm;margin:0}`;
           doc.head.append(s);
         }
         win.focus(); win.print(); done();
@@ -97,15 +101,15 @@ export function print(d: Doc, paper: Paper, copies = 1): Promise<void> {
 let logoData: Promise<string> | null = null;
 const logo = () => (logoData ??= fetch('/logo.png').then((r) => r.blob()).then((b) => new Promise<string>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.readAsDataURL(b); })));
 
-export async function toPdf(d: Doc, paper: Paper): Promise<File> {
+export async function toPdf(d: Doc, paper: Size): Promise<File> {
   const { jsPDF } = await import('jspdf');
-  const [W, H] = MM[paper], slim = H === 0, img = d.company && !d.company.hide.includes('logo') ? await logo() : '';
+  const { w: W, h: H, roll, slim, edge, pdf: base } = shape(paper), big = W >= 200, img = d.company && !d.company.hide.includes('logo') ? await logo() : '';
   const draw = (height: number) => {
     const pdf = new jsPDF({ unit: 'mm', format: [W, height], orientation: W > height ? 'landscape' : 'portrait', compress: true });
-    const M = { A4: 13, A5: 9, '80': 4, '58': 3 }[paper], base = { A4: 10, A5: 8, '80': 9, '58': 7.5 }[paper], R = W - M, bottom = height - M;
+    const M = roll ? (W >= 70 ? 4 : 3) : edge, R = W - M, bottom = height - M;
     let y = M;
     const lh = (s = 1) => base * s * 0.3528 * 1.3;
-    const room = (h: number) => { if (!slim && y + h > bottom) { pdf.addPage([W, height]); y = M; return true; } return false; };
+    const room = (h: number) => { if (!roll && y + h > bottom) { pdf.addPage([W, height]); y = M; return true; } return false; };
     const font = (s: number, b?: boolean) => { pdf.setFont('helvetica', b ? 'bold' : 'normal'); pdf.setFontSize(base * s); };
     /** The PDF's own fonts only know Latin letters. Sinhala, Tamil and others are drawn as a picture instead. */
     const put = (t: string, x: number, top: number, s: number, b: boolean, align: 'left' | 'right' | 'center') => {
@@ -119,7 +123,7 @@ export async function toPdf(d: Doc, paper: Paper): Promise<File> {
     };
     const wrap = (t: string, w: number, s = 1, b = false): string[] => { font(s, b); return t.split('\n').flatMap((p) => (p ? (pdf.splitTextToSize(p, w) as string[]) : [''])); };
     const para = (t: string, x: number, w: number, s = 1, b = false, align: 'left' | 'right' | 'center' = 'left') => { for (const l of wrap(t, w, s, b)) { room(lh(s)); put(l, x, y, s, b, align); y += lh(s); } };
-    const lr = (a: string, v: string, s = 1, b = false) => { font(s, b); const vw = v ? pdf.getTextWidth(v) + 2 : 0; const ls = wrap(a, W - 2 * M - vw, s, b); ls.forEach((l, i) => { put(l, M, y, s, b, 'left'); if (i === ls.length - 1) put(v, R, y, s, b, 'right'); y += lh(s); }); };
+    const lr = (a: string, v: string, s = 1, b = false) => { font(s, b); const vw = v ? pdf.getTextWidth(v) + 2 : 0; const ls = wrap(a, W - 2 * M - vw, s, b); ls.forEach((l, i) => { room(lh(s)); put(l, M, y, s, b, 'left'); if (i === ls.length - 1) put(v, R, y, s, b, 'right'); y += lh(s); }); };
     const rule = (dash: boolean, w = 0.3) => { pdf.setDrawColor(0); pdf.setLineWidth(w); pdf.setLineDashPattern(dash ? [1, 1] : [], 0); pdf.line(M, y, R, y); pdf.setLineDashPattern([], 0); };
     const box = (x: number, top: number, w: number, h: number, lw: number, fill?: [number, number, number]) => { pdf.setDrawColor(0); pdf.setLineWidth(lw); if (fill) { pdf.setFillColor(...fill); pdf.rect(x, top, w, h, 'FD'); } else pdf.rect(x, top, w, h); };
     const mid = (t: string, x: number, top: number, w: number, h: number, s: number, b = true, align: 'center' | 'right' = 'center') => {
@@ -127,7 +131,7 @@ export async function toPdf(d: Doc, paper: Paper): Promise<File> {
       put(t, align === 'center' ? x + w / 2 : x + w - 1.5, top + (h - lh(k)) / 2, k, b, align);
     };
     const comp = d.company ? companyLines(d.company) : [];
-    const LW = slim ? 27 : paper === 'A4' ? 37 : 29, LH = (LW * 368) / 900;
+    const LW = slim ? Math.min(27, W * 0.6) : big ? 37 : 29, LH = (LW * 368) / 900;
 
     if (slim) {
       if (img) { pdf.addImage(img, 'PNG', (W - LW) / 2, y, LW, LH, 'logo'); y += LH + 1; }
@@ -157,7 +161,7 @@ export async function toPdf(d: Doc, paper: Paper): Promise<File> {
         }
       }
       if (b.t === 'table') {
-        if (slim) b.slim.forEach((r) => { para(r.main, M, W - 2 * M); lr(r.sub ?? '', r.right); y += 0.8; });
+        if (slim) b.slim.forEach((r) => { room(lh() * 2.2); para(r.main, M, W - 2 * M); lr(r.sub ?? '', r.right); y += 0.8; });
         else {
           const ws = b.cols.map((c) => ((W - 2 * M) * c.w) / 100), xs = ws.map((_, i) => M + ws.slice(0, i).reduce((p, q) => p + q, 0)), hh = lh() + 3;
           const headRow = () => { pdf.setFillColor(6, 30, 69); pdf.rect(M, y, W - 2 * M, hh, 'F'); pdf.setTextColor(255); b.cols.forEach((c, i) => put(c.label, c.right ? xs[i] + ws[i] - 2 : xs[i] + 2, y + 1.5, 0.92, true, c.right ? 'right' : 'left')); pdf.setTextColor(0); y += hh; };
@@ -180,7 +184,7 @@ export async function toPdf(d: Doc, paper: Paper): Promise<File> {
         } else {
           const gaps = l.cols.filter((_, i) => colGap(l, i)).length + 1, sum = b.sum && hasSum(l);
           const extra = (sum ? l.rowGroups.length + 1 : 0) + 1.2, fit = (height - 2 * M - 12) / (l.rows.length + 1 + extra);
-          const ch = Math.min(paper === 'A4' ? 7.4 : 5.8, fit), nameW = Math.min((W - 2 * M) * 0.3, paper === 'A4' ? 44 : 32), cw = (W - 2 * M - nameW - gaps * 2) / l.cols.length;
+          const ch = Math.min(big ? 7.4 : 5.8, fit), nameW = Math.min((W - 2 * M) * 0.3, big ? 44 : 32), cw = (W - 2 * M - nameW - gaps * 2) / l.cols.length;
           room(ch * (l.rows.length + 1 + extra) + 11);
           const xs: number[] = []; let x = M + nameW + 2; l.cols.forEach((_, i) => { if (colGap(l, i)) x += 2; xs.push(x); x += cw; });
           box(M, y, nameW, ch, 0.4, [17, 17, 17]); pdf.setTextColor(255); mid(b.title.toUpperCase(), M, y, nameW, ch, 1.05); pdf.setTextColor(0);
@@ -200,9 +204,10 @@ export async function toPdf(d: Doc, paper: Paper): Promise<File> {
       }
     }
     if (d.signs && !slim) { room(24); y += 18; const w = (W - 2 * M - 16 * (d.signs.length - 1)) / d.signs.length; d.signs.forEach((s, i) => { const x = M + i * (w + 16); pdf.setLineWidth(0.3); pdf.setDrawColor(0); if (d.signed && i === d.signs!.length - 1) pdf.addImage(d.signed, 'PNG', x + w / 2 - 24, y - 16, 48, 16); pdf.line(x, y, x + w, y); put(s, x + w / 2, y + 1.2, 1, false, 'center'); }); y += lh() + 2; }
+    if (d.signed && slim) { room(22); y += 3; if (W < 50) pdf.addImage(d.signed, 'PNG', M, y, W - 2 * M, (W - 2 * M) / 3); else pdf.addImage(d.signed, 'PNG', W / 2 - 22, y, 44, 14.7); y += 15.5; para(d.signs?.at(-1) ?? 'Signature', W / 2, W - 2 * M, 1, false, 'center'); }
     if (d.footer) { y += slim ? 2 : 6; para(d.footer, W / 2, W - 2 * M, 1, false, 'center'); }
     return { pdf, y: y + M };
   };
-  const out = slim ? draw(Math.max(W + 1, draw(3000).y)) : draw(H);
+  const out = roll ? draw(Math.max(W + 1, draw(3000).y)) : draw(H);
   return new File([out.pdf.output('blob')], d.file.replace(/[\\/:*?"<>|]+/g, '-') + '.pdf', { type: 'application/pdf' });
 }

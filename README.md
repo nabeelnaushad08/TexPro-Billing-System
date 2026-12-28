@@ -32,6 +32,11 @@ Rules worth keeping:
 - Labeling pay counts only what the office received and checked. The person's own "finished" is a note. Each payment keeps its own rate, closes the receipts and transport it covers, and makes its own expense.
 - Goods returned are in `return_items`, with the cost of the original bill when it is known. Damaged goods do not go back into stock.
 - In the profit, a return takes off its value and gives back the cost of goods that can be sold again. It counts on the day of the return, so an earlier month never moves.
+- Every Print button goes through `print()` in `web/device.ts`, which prints the way that one device is set to (Settings, Printing): the print window, straight to a thermal printer through RawBT on Android, a printer app, or a computer that has the system open. The choice is kept in the browser, never in the database.
+- On a thermal roll a receipt is a picture (`web/roll.ts`), so Sinhala, Tamil and the logo print on every printer. `test/printer.mjs` is a pretend printer that reads the bytes back.
+- Paper can be any size (`web/size.ts`). Do not test for the names of papers. Ask `shape()`.
+- `src/printing.ts` hands a print from a phone to a computer over one sleeping connection (a Durable Object, part of the free plan). It keeps nothing. Never replace it with something that asks the database again and again.
+- A print that came from another device is shown in a sandbox where nothing can run. Keep it that way: any signed-in person can send one.
 - Product pictures are shrunk on the device, kept in `product_pictures`, and shown on the screens only. Never add them to `web/docs.ts` or `web/print.ts`.
 - A delivery person gets only the deliveries given to them. What they collect becomes a payment once the office has it in hand, never before.
 - A discount is copied onto the bill when it is made: one percentage for the bill (`discount_value`) and, where a line differs, its own (`invoice_lines.discount_bp`). Changing a customer's usual discount never changes a bill.

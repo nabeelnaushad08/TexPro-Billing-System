@@ -7,7 +7,8 @@ import { BackupPanel } from './Backup';
 import { OwnersTab } from './Owners';
 import { People } from './People';
 import { billDoc } from '../docs';
-import { print } from '../print';
+import { print } from '../device';
+import { PrinterHelp, ThisDevice } from '../Printer';
 import { Preview } from '../Share';
 import { Loading, useLoad, useRoute, useStore } from '../store';
 import { blankCustomer, Check, Do, F, isBad, save, Tabs, Text, WholeIn } from '../ui';
@@ -54,8 +55,9 @@ function MapsTab() {
 function PrintTab() {
   const { boot, reload, can, toast } = useStore(), owner = can('settings.edit'), [p, setP] = useState<Paper>(boot.prefs.billPaper), [on, setOn] = useState(!!boot.prefs.copiesOn), [n, setN] = useState(boot.prefs.copies ?? 2);
   const cmd = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --user-data-dir="%LOCALAPPDATA%\\TexProPrint" --kiosk-printing --app=${location.origin}`;
-  return <><section className="panel stack"><h2>Paper</h2><p>Works with any printer this computer or phone can already print to: cable, Wi-Fi or Bluetooth, page or thermal roll. Choose the paper size and press Print.</p>
-    <div className="row"><select className="in" style={{ width: 'auto' }} aria-label="Paper for bills" value={p} onChange={(e) => setP(e.target.value as Paper)}><option value="A4">A4 page</option><option value="A5">A5 page</option><option value="80">80 mm thermal roll</option><option value="58">58 mm thermal roll</option></select><Do act={() => print(sampleBill(boot.company), p, on ? n : 1)}>Print a test</Do>{owner && <Do className="btn main-btn" done="Saved as the usual paper for bills" act={async () => { await put('settings', { prefs: { ...boot.prefs, billPaper: p } }); await reload(); }}>Use this for bills</Do>}</div></section>
+  return <><ThisDevice test={() => sampleBill(boot.company)} /><PrinterHelp />
+    <section className="panel stack"><h2>Usual paper for everyone</h2><p>Used on every device that has not chosen its own paper above.</p>
+    <div className="row"><select className="in" style={{ width: 'auto' }} aria-label="Paper for bills" value={p} onChange={(e) => setP(e.target.value as Paper)}><option value="A4">A4 page</option><option value="A5">A5 page</option><option value="80">80 mm thermal roll</option><option value="58">58 mm thermal roll</option></select><Do act={async () => { const said = await print(sampleBill(boot.company), p, on ? n : 1); if (said) toast(said); }}>Print a test</Do>{owner && <Do className="btn main-btn" done="Saved as the usual paper for bills" act={async () => { await put('settings', { prefs: { ...boot.prefs, billPaper: p } }); await reload(); }}>Use this for bills</Do>}</div></section>
     {owner && <section className="panel stack"><h2>Copies</h2><p>Print more than one of the same bill each time you press Print: one for the customer and one to keep. This works for bills and payment receipts, on pages and on rolls. PDFs are always one copy.</p>
       <div className="row"><Check on={on} set={setOn}>Print extra copies</Check><select className="in" style={{ width: 'auto' }} aria-label="Copies each time" disabled={!on} value={n} onChange={(e) => setN(Number(e.target.value))}>{[2, 3, 4, 5].map((x) => <option key={x} value={x}>{x} copies</option>)}</select><Do className="btn main-btn" done={on ? `Every bill now prints ${n} copies` : 'Every bill now prints one copy'} act={async () => { await put('settings', { prefs: { ...boot.prefs, copiesOn: on, copies: n } }); await reload(); }}>Save copies</Do></div></section>}
     <section className="panel stack"><h2>Print with one click, with no print window</h2><p>Browsers show a print window by default, and a website is not allowed to turn that off. On a Windows computer you can open the system from a special Chrome shortcut that prints straight to the default printer.</p>

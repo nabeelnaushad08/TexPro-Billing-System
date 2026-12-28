@@ -34,6 +34,10 @@ try {
   now = p; await go(p, '/labeling'); await p.getByRole('link', { name: 'Sample Worker' }).click(); await p.getByRole('row', { name: /Paid and signed/ }).click(); await m.locator('img.signed').waitFor(); await shot(p, 'payment'); await p.keyboard.press('Escape');
   const [f] = await Promise.all([p.waitForEvent('download'), btn(p, 'Save PDF').click()]); await f.saveAs(`${out}/sheet.pdf`); assert(fs.statSync(`${out}/sheet.pdf`).size > 3000);
 
+  // on a roll, from a device that hands the picture to a printer app: the signature is on it
+  await p.evaluate(() => { localStorage.setItem('printer', '{"how":"share"}'); localStorage.setItem('paper-sheet', '80'); window.dispatchEvent(new Event('paper')); navigator.canShare = () => true; navigator.share = async (d) => { const r = new FileReader(); r.onload = () => { window.slip = r.result; }; r.readAsDataURL(d.files[0]); }; });
+  await btn(p, 'Print').click(); await p.waitForFunction(() => window.slip); const slip = await p.evaluate(() => window.slip); assert.match(slip, /^data:image\/png/); fs.writeFileSync(`${out}/roll.png`, Buffer.from(slip.split(',')[1], 'base64')); const [f2] = await Promise.all([p.waitForEvent('download'), btn(p, 'Save PDF').click()]); await f2.saveAs(`${out}/roll.pdf`); await p.evaluate(() => localStorage.clear());
+
   // the shelf count adds what is out, and a batch can be changed
   await go(p, '/stock?p=school-socks'); await btn(p, 'Count ' + sizes).click(); await p.getByText('Count only what is on the shelf').waitFor(); await shot(p, 'count'); await go(p, '/stock'); await p.getByRole('heading', { name: 'Out for labeling' }).waitFor(); await shot(p, 'stock');
   await go(p, '/labeling'); await p.getByRole('link', { name: 'Sample Worker' }).click(); await p.getByRole('link', { name: 'Change', exact: true }).click(); await box(p, labels[1]).fill('22'); await btn(p, 'Save changes').click(); await p.getByText('22 doz').first().waitFor();

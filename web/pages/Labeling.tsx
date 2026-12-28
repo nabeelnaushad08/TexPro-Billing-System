@@ -8,7 +8,8 @@ import { unitOf } from '../Boxes';
 import { labelDoc } from '../docs';
 import { Pic } from '../Picture';
 import { usePaper } from '../Share';
-import { print, toPdf } from '../print';
+import { print } from '../device';
+import { toPdf } from '../print';
 import { SheetGrid } from '../SheetGrid';
 import { A, Loading, nav, useLoad, useStore, useUnsaved } from '../store';
 import { Badge, Combo, Do, F, Icon, isBad, Modal, MoneyIn, QtyIn, Rs, save as saveFile, Seg, Text, WholeIn } from '../ui';
@@ -61,8 +62,8 @@ export function LabelingPerson({ id }: { id: string }) {
 const DueLine = ({ d, rate }: { d: Due; rate: number }) => <span>{doz(d.pcs)} at {formatMoney(rate)}{d.fares_cents > 0 && `, transport ${formatMoney(d.fares_cents)}`}</span>;
 const signatureOf = async (s: LabelSheet) => { const p = s.payments.find((x) => x.month === s.month && x.signed_at); return p ? ((await get<LabelPayment>('labeling/payments/' + p.id)).signature ?? null) : null; };
 function PrintSheet({ s }: { s: LabelSheet }) {
-  const { boot } = useStore(), [paper] = usePaper('sheet'), doc = async () => labelDoc(s, boot.company, await signatureOf(s));
-  return <div className="row"><Do act={async () => print(await doc(), paper)}>Print</Do><Do act={async () => { const f = await toPdf(await doc(), paper); saveFile(f, f.name); }}>Save PDF</Do></div>;
+  const { boot, toast } = useStore(), [paper] = usePaper('sheet'), doc = async () => labelDoc(s, boot.company, await signatureOf(s));
+  return <div className="row"><Do act={async () => { const said = await print(await doc(), paper); if (said) toast(said); }}>Print</Do><Do act={async () => { const f = await toPdf(await doc(), paper); saveFile(f, f.name); }}>Save PDF</Do></div>;
 }
 const state = (l: LabelLine): [string, string] => (!outOf(l) ? ['All back', 'green'] : l.back_pcs + l.lost_pcs ? ['Part back', 'amber'] : ['Issued', 'blue']);
 const Materials = ({ m }: { m: Material[] }) => (m.length ? <p style={{ padding: '10px 18px' }}><span className="muted">With it: </span>{m.map((x) => `${x.name} ${x.qty}`).join(', ')}</p> : null);
