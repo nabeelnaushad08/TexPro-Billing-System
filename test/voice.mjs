@@ -46,7 +46,21 @@ try {
   await p.goto(base + '/orders/new?customer=v-one'); await p.getByRole('button', { name: 'Senorita', exact: true }).click(); await p.getByLabel('Senorita White H/L 32', { exact: true }).fill('2');
   await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await hear('open bills'); await says(/not saved/); assert.equal(new URL(p.url()).pathname, '/orders/new');
   await p.getByRole('button', { name: 'Save order' }).click(); await p.waitForURL(/\/orders\/(?!new)/); await speak('check this order'); await says(/^Order .*Sample Shop/); ok('unsaved work stays, and "this order" is the one on the screen');
-  await speak('check order 1'); await says(/^Order /); await speak('mark order 1 as delivered'); await says(/^Mark as delivered order/); await hear('yes'); await says(/not possible/); ok('the server still refuses a step that is not allowed');
+  await speak('open orders'); await says(/Opening orders/); await speak('mark order 1 as delivered'); await says(/^Mark as delivered order/); await hear('yes'); await says(/not possible/); ok('the server still refuses a step that is not allowed');
+
+  // straight after another command, while the first one is still being worked on
+  const slow = async (r) => { await new Promise((f) => setTimeout(f, 700)); await r.continue(); }, press = () => p.getByRole('button', { name: 'Speak', exact: true }).click(), busy = () => says(/^One moment/);
+  await p.route('**/api/orders/*', slow); await p.route('**/api/customers/*', slow);
+  await speak('check order 1'); await busy(); await press(); await hear('mark order 1 as delivered'); await says(/^Mark as delivered order/); await hear('no'); await says(/nothing was changed/); ok('a command said while the first is still working is done next');
+  const paid = (await api('GET', 'payments')).length;
+  await speak('check order 1'); await busy(); await press(); await says(/^Order /); assert.equal(await p.evaluate(() => window.ears.length), 1); await hear('received 70 cash from Kamal Textiles'); await says(/^Save 70 rupees/); await hear('no'); await says(/nothing was changed/); ok('an answer that comes while the person begins to speak does not cut them off');
+  await speak('mark order 1 as delivered'); await p.waitForTimeout(60); if (/^One moment/.test(await say.textContent())) { await press(); await hear('yes'); } await says(/^Mark as delivered order/); await p.waitForTimeout(300); await says(/^Mark as delivered order/); await hear('no'); await says(/nothing was changed/);
+  await p.route('**/api/assistant/find*', slow); await speak('mark order 1 as delivered'); await busy(); await press(); await hear('yes'); await says(/^Mark as delivered order/); await p.waitForTimeout(900); await says(/^Mark as delivered order/); await hear('no'); await says(/nothing was changed/);
+  await speak('mark order 1 as delivered'); await busy(); await press(); await says(/^Mark as delivered order/); await p.evaluate(() => { window.spoken = []; }); await hear('yes'); await p.waitForFunction(() => window.spoken.some((x) => /^Mark as delivered/.test(x))); await says(/^Mark as delivered order/); await hear('no'); await says(/nothing was changed/); ok('a yes said before the question was asked confirms nothing');
+  await p.route('**/api/payments/*', slow); await speak('received 60 cash from Kamal Textiles'); await says(/^Save 60 rupees/); await hear('yes'); await busy(); await press(); await hear('open bills'); await says(/^Saved\. Receipt .*Opening bills/); assert.equal((await api('GET', 'payments')).length, paid + 1); ok('what was saved is still told when another command follows at once');
+  await p.unroute('**/api/orders/*'); await p.unroute('**/api/customers/*'); await p.unroute('**/api/assistant/find*'); await p.unroute('**/api/payments/*');
+  await p.evaluate(() => { const s = window.speechSynthesis; s.keep = s.speak; s.speak = (u) => { window.spoken.push(u.text); s.last = u; }; s.cancel = () => s.last?.onend?.(); });
+  await speak('open orders'); await says(/Opening orders/); await press(); await hear('open bills'); await says(/Opening bills/); await p.evaluate(() => { const s = window.speechSynthesis; s.last.onend(); s.speak = s.keep; s.cancel = () => {}; }); ok('pressing the microphone while it is still speaking listens at once');
 
   // a bill is only opened, never saved by voice, and the shop's usual discounts come with it
   const P = (await api('GET', 'bootstrap')).products.find((x) => x.id === 'senorita'); await api('PUT', 'products/senorita', { ...P, prices: [{ rg: 'white', cg: '40', price: 10000 }] });
