@@ -21,7 +21,12 @@ import { CampaignEdit, CampaignPage, Campaigns } from './pages/Campaigns';
 import { GiveOut, Labeling, LabelingPerson } from './pages/Labeling';
 import { Collected, DeliveryList, DeliveryPage, NewDelivery } from './pages/Deliveries';
 
-const Assistant = lazy(() => import('./Assistant'));
+// A page left open while an update went live asks for a file that is gone. It must stay usable, so that nothing being typed is lost.
+const Assistant = lazy(() => import('./Assistant').catch((e) => ({ default: ({ close }: { close: () => void; refresh: () => void }) => <section className="assistant" role="dialog" aria-label="Assistant">
+  <div className="ah"><b className="grow">Assistant</b><button className="x" onClick={close} aria-label="Close">×</button></div>
+  <div className="ab"><p className="say">{navigator.onLine ? 'TexPro was updated. Save what you are doing, then open the page again.' : 'The assistant needs the internet. Check the connection, then open the page again.'}</p>
+    <div className="row"><button className="btn main-btn" onClick={async () => { const u = /https?:\S+\.js/.exec(String(e))?.[0]; if (u) await fetch(u, { cache: 'reload' }).catch(() => {}); location.reload(); }}>Open the page again</button></div></div>
+</section> })));
 
 /** Address, name, picture, and who sees it: people with one of these permissions. The first four a person may see are also the phone's bottom bar. */
 const MENU: [string, string, string, Perm[]][] = [

@@ -88,6 +88,11 @@ try {
   await p.goto(base + '/settings?tab=voice'); await p.getByRole('tab', { name: 'Voice assistant' }).click(); await p.getByText('It is free.').waitFor(); await p.screenshot({ path: out + '/settings.png' });
   await p.setViewportSize({ width: 390, height: 780 }); await p.goto(base); await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await p.locator('.assistant').waitFor(); await p.screenshot({ path: out + '/phone.png' });
 
+  // a page left open while an update went live: the assistant's old file is gone and the site answers with its front page
+  const seen = errors.length; await p.goto(base + '/bills'); await p.locator('h1').first().waitFor(); await p.route('**/assets/Assistant-*.js', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+  await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await p.getByText('TexPro was updated').waitFor(); assert(await p.locator('h1', { hasText: 'Bills' }).isVisible()); errors.length = seen;
+  await p.unroute('**/assets/Assistant-*.js'); await p.getByRole('button', { name: 'Open the page again' }).click(); await p.waitForLoadState('load'); await p.locator('h1').first().waitFor(); await p.getByRole('button', { name: 'Speak to the assistant' }).click(); await p.getByLabel('Type to the assistant').waitFor(); ok('after an update an old page says so, stays usable, and works again');
+
   assert.deepEqual(errors, []); console.log('ALL VOICE CHECKS PASSED');
 } catch (e) { await p.screenshot({ path: out + '/failed.png' }).catch(() => {}); console.log('FAILED', String(e.stack).slice(0, 900), errors); process.exitCode = 1; }
 await b.close();
